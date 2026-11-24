@@ -4,9 +4,10 @@
 
 ## Tema y target
 - Predecir, al momento de publicar un préstamo en Kiva, si va a estar "en riesgo".
-- en_riesgo = 1 si no se financió dentro de los 21 días desde fundraisingDate (raisedDate − fundraisingDate > 21 días) o si expiró (sin raisedDate); 0 si se financió antes.
-- Se excluyen los préstamos todavía recaudando (status = fundraising). Otros estados sin raisedDate (refunded, etc.) se revisan en el EDA.
-- Prueba con 1.936 préstamos: en_riesgo ≈ 25,5% (2023 28%, 2024 28%, 2025 19%, 2026 27%). Expirados ≈ 0,1%: la clase positiva es casi toda "tardó más de 21 días".
+- en_riesgo = 1 si se financió en más de 21 días desde fundraisingDate, si expiró, o si al descargarlo seguía en fundraising con más de 21 días publicado (fecha de descarga = mtime del bloque); 0 si se financió en 21 días o menos. Refunded con raisedDate: target normal.
+- Excluidos: fundraising con ≤ 21 días (resultado desconocido; todos publicados después del 2/11/2026, quedaban fuera de rango igual) y refunded sin raisedDate.
+- Dataset final: 739.380 préstamos, en_riesgo 26,7% (train 482.907, 26,65%; test 256.473, 26,90%). Expirados 0,2%: la clase positiva es casi toda "tardó más de 21 días".
+- Feb-jun 2025 (final de train) es un período de financiamiento mucho más rápido: en_riesgo 16% en feb, 1,2% en mar, 2,4% en abr, 16% en may, 13% en jun (p90 de días ~16 vs ~33). No es error de datos. El resto de los meses va de ~20% a ~36%. Tenerlo en cuenta en la validación temporal.
 
 ## Datos
 - Fuente: API GraphQL pública https://gateway.production.kiva.org/graphql (api.kivaws.org da 403; los snapshots CSV no están disponibles).
@@ -30,12 +31,21 @@
   - Tags "#..." → válidos (se cargan al publicar). Ninguno cambió en 4 h en ningún grupo de antigüedad. Las diferencias de frecuencia por antigüedad (p. ej. #Parent: 15% en <1 día, 39% en 7-35 días) vienen de qué socios publican y de que los lentos quedan más tiempo recaudando: es la relación con la target, no leakage.
   - themes → válidos: 0 cambios en 4 h. Las diferencias por antigüedad también vienen de la mezcla de socios. Son del socio: al codificarlos, el historial sale de train.
   - Límite de la verificación: ventana de 4 h. Si un tag se agregara después de días, no se vería; pero los préstamos con 7-35 días tampoco cambiaron.
+  - Otros tags sin "#" (volunteer_like, LGBTQ, US Refugee, Viral, tags de equipos como christians o team_canada): se descartan (volunteer_like como volunteer_pick; los demás no verificados).
+- Nombre del prestatario (name): decisión, no se descarga ni se usa. No aporta información que no dé borrowerCount y como feature traería problemas de equidad (el nombre aproxima género, etnia y religión). Se llegó a probar un modo --nombres en la descarga y se sacó.
+- Otros dudosos:
   - Datos del socio (riskRating, defaultRate, arrearsRate, loansPosted, averageTimeToFundDays, totalAmountRaised...): son valores de hoy, no de la fecha de publicación. averageTimeToFundDays incluye el resultado de los préstamos de la muestra. Preferir variables del socio calculadas con train (historial previo a cada préstamo).
   - geocode.country.ppp: valor actual del país.
   - Casi vacíos: video, graceMonths, repaymentCount, previousLoanId, campos de LoanDirect (99,7% de los préstamos son de socio).
 
 ## Estructura
-- src/descarga_kiva.py: descarga (ver Datos). src/procesamiento.py, src/features.py, src/modelado.py: vacíos por ahora.
+- src/descarga_kiva.py: descarga (ver Datos).
+- src/procesamiento.py: cargar_crudo → aplanar → construir_target → asignar_particion → data/processed/prestamos.parquet (123 columnas, sin texto), textos.parquet (id, description, use, whySpecial) y resumen.json (conteos). ~6 min, carga por bloque (la máquina tiene ~2,5 GB de RAM libre).
+  - prestamos.parquet incluye columnas solo para la target, nunca en X: status, raisedDate, expiredDate, fecha_descarga, dias_hasta_financiarse, caso_target.
+  - Socio: solo socio_nombre, socio_inicio, socio_sector, socio_cobra_intereses (los indicadores son de hoy y no entran).
+  - tag_* (50) y theme_* (28) booleanas con el vocabulario de todo el crudo (no es un ajuste a los datos); filtrar las raras con train en features.py.
+- src/features.py, src/modelado.py: vacíos por ahora.
+- notebooks/01_datos.ipynb: sección "Dataset" (fuente, exclusiones, tamaño, target por mes, calidad, limitaciones).
 - notebooks/: EDA y modelos. data/raw, data/processed (fuera de git). models/ (los .pkl fuera de git). presentacion/.
 - registro_modelos.csv: una fila por experimento (métricas sobre test y CV en train).
 
@@ -49,10 +59,12 @@
 - La computadora es una notebook: para corridas largas, cargador conectado y tapa abierta.
 
 ## Estado actual
-- Paso 0 hecho: estructura, venv, introspección del esquema, script de descarga probado con 2.000 IDs (500 por año): 1.936 préstamos, 3,2% nulos, 62 s.
-- Descarga completa hecha con --todos (población, no muestra) y socios bajados. Tags y themes verificados (ver Clasificación).
+- Paso 0 hecho: estructura, venv, esquema, script de descarga.
+- Descarga completa hecha con --todos (población, no muestra) y socios. Tags y themes verificados (ver Clasificación).
+- Paso 1 hecho: dataset en data/processed y notebooks/01_datos.ipynb.
+- Calidad: 0 duplicados, 0 raisedDate < fundraisingDate, 0 montos ≤ 0. Ventana ≠ 35 días: 8.609 (1,2%; 45 días 0,6%). ~20.900 financiados después de plannedExpirationDate, 1.687 en más de 36 días (máx. 173): Kiva extiende plazos; no afecta la target.
 
 ## Próximos pasos
-1. procesamiento.py: aplanar los jsonl.gz, target, filtros (fundraising), partición temporal → data/processed.
-2. EDA en notebooks/ (incluye verificar los campos dudosos).
+1. EDA en notebooks/02 (solo train; incluye verificar los campos dudosos y el período feb-jun 2025).
+2. features.py (historial del socio con datos previos a cada préstamo, encodings con train).
 3. Modelo base y registro en registro_modelos.csv.

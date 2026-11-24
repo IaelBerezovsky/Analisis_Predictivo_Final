@@ -46,6 +46,7 @@ Los datos no están en el repositorio. Para regenerarlos:
 ```bash
 python src/descarga_kiva.py --todos    # todos los préstamos desde 2023 (~775.000 IDs, ~6,5 h, ~205 MB)
 python src/descarga_kiva.py --socios   # datos de los socios (organizaciones de campo)
+python src/procesamiento.py            # dataset en data/processed (~6 min)
 ```
 
 - La descarga es reanudable: si se corta, al volver a correrla sigue desde el último bloque guardado.
@@ -63,5 +64,6 @@ Ver `python src/descarga_kiva.py --help` para el resto.
 
 ## Orden de ejecución
 
-1. `src/descarga_kiva.py` (préstamos y `--socios`).
-2. Notebooks de `notebooks/` en orden numérico (se irán agregando).
+1. `src/descarga_kiva.py` (`--todos` y `--socios`).
+2. `src/procesamiento.py`.
+3. Notebooks de `notebooks/` en orden numérico (se irán agregando).
