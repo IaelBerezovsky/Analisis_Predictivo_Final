@@ -10,7 +10,8 @@
 
 ## Datos
 - Fuente: API GraphQL pública https://gateway.production.kiva.org/graphql (api.kivaws.org da 403; los snapshots CSV no están disponibles).
-- src/descarga_kiva.py: muestra aleatoria de 25.000 IDs por año (2023-2026, semilla 42 por año) → data/raw/prestamos_{año}_{bloque}_{n}.jsonl.gz (1.000 IDs por archivo), reanudable; --socios → data/raw/socios.jsonl.gz; log en data/raw/descarga.log.
+- src/descarga_kiva.py --todos (la usada): todos los IDs contiguos de --desde (2.502.542) a --hasta (por defecto el mayor ID entre los 100 más nuevos) → data/raw/todos_{inicio}.jsonl.gz (1.000 IDs por archivo), reanudable. Un último bloque parcial se llama todos_{inicio}_hasta_{fin}.jsonl.gz: al procesar, deduplicar por id. Sin --todos: muestra aleatoria de 25.000 IDs por año (semilla 42) → prestamos_{año}_{bloque}_{n}.jsonl.gz. --socios → data/raw/socios.jsonl.gz (socios presentes en todos los bloques). Log en data/raw/descarga.log.
+- Descarga hecha (23-24/11/2026, 6,4 h, 205 MB): IDs 2.502.542 a 3.277.997 → 751.576 préstamos (funded 742.466, fundraising 6.697, expired 1.654, refunded 759), 221 socios. fundraisingDate: 174 de 2022, 193.345 de 2023, 196.017 de 2024, 193.886 de 2025, 168.154 de 2026. Nulos por rango de ID: 2023 4,4%, 2024 2,6%, 2025 2,5%, 2026 2,8%.
 - Rangos de ID por año (búsqueda binaria sobre fundraisingDate): 2023 desde 2.502.542, 2024 desde 2.705.173, 2025 desde 2.907.633, 2026 desde 3.105.536 hasta ~3.278.000.
 - Se pide con lend.loans(filters: {status: all, loanIds: [...]}, limit: 100): 100 préstamos por petición con todos los campos, incluidos los expirados. Comparado contra la consulta por ID con alias en 3 rangos: los mismos préstamos. Con alias, estos campos cuestan ~58 de complejidad por préstamo (límite 230) → solo 3 por petición.
 - Límites de la API: complejidad ≤ 230 por consulta (no aplica igual a la búsqueda), consultas muy grandes → 403 del firewall, offset de búsqueda ≤ 20.000. ~3 s por petición de 100 con 0,5 s de pausa.
@@ -23,8 +24,12 @@
 - Dudosos (verificar antes de usar):
   - Matching (isMatchable, matcherName, matchRatio, matchingText, simultaneousMatching): es el estado actual; se borra al financiarse (2 de 1.936 con matcher). No sirve como histórico.
   - inPfp, pfpMinLenders, dafEligible: estado actual.
-  - tags: mezcla etiquetas de Kiva y de prestamistas; "user_favorite" (29%) la ponen los prestamistas → leakage. Las "#..." pueden agregarse después de publicar.
-  - themes (LoanPartner, 31% vacío) y researchScore: del tema del socio; pueden incluir campañas posteriores (p. ej. "Earth Day Campaign").
+  - researchScore: del socio; verificar.
+- Tags y themes (verificado nov-2026 con los 6.872 préstamos en fundraising, reconsultados a los 10 min y a las 4 h):
+  - "user_favorite" y "volunteer_pick" → leakage, nunca en X. user_favorite se agrega mientras recauda (+10 en 4 h; 12% en <1 día, 22% en 1-7 días, 46% en 7-35 días). volunteer_pick solo aparece en los financiados.
+  - Tags "#..." → válidos (se cargan al publicar). Ninguno cambió en 4 h en ningún grupo de antigüedad. Las diferencias de frecuencia por antigüedad (p. ej. #Parent: 15% en <1 día, 39% en 7-35 días) vienen de qué socios publican y de que los lentos quedan más tiempo recaudando: es la relación con la target, no leakage.
+  - themes → válidos: 0 cambios en 4 h. Las diferencias por antigüedad también vienen de la mezcla de socios. Son del socio: al codificarlos, el historial sale de train.
+  - Límite de la verificación: ventana de 4 h. Si un tag se agregara después de días, no se vería; pero los préstamos con 7-35 días tampoco cambiaron.
   - Datos del socio (riskRating, defaultRate, arrearsRate, loansPosted, averageTimeToFundDays, totalAmountRaised...): son valores de hoy, no de la fecha de publicación. averageTimeToFundDays incluye el resultado de los préstamos de la muestra. Preferir variables del socio calculadas con train (historial previo a cada préstamo).
   - geocode.country.ppp: valor actual del país.
   - Casi vacíos: video, graceMonths, repaymentCount, previousLoanId, campos de LoanDirect (99,7% de los préstamos son de socio).
@@ -45,10 +50,9 @@
 
 ## Estado actual
 - Paso 0 hecho: estructura, venv, introspección del esquema, script de descarga probado con 2.000 IDs (500 por año): 1.936 préstamos, 3,2% nulos, 62 s.
-- Descarga completa (100.000 IDs, ~1 h estimada) todavía no lanzada.
+- Descarga completa hecha con --todos (población, no muestra) y socios bajados. Tags y themes verificados (ver Clasificación).
 
 ## Próximos pasos
-1. Lanzar la descarga completa y la de socios.
-2. procesamiento.py: aplanar los jsonl.gz, target, filtros (fundraising), partición temporal → data/processed.
-3. EDA en notebooks/ (incluye verificar los campos dudosos).
-4. Modelo base y registro en registro_modelos.csv.
+1. procesamiento.py: aplanar los jsonl.gz, target, filtros (fundraising), partición temporal → data/processed.
+2. EDA en notebooks/ (incluye verificar los campos dudosos).
+3. Modelo base y registro en registro_modelos.csv.

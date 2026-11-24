@@ -6,6 +6,7 @@ a data/raw/ como jsonl.gz. Es reanudable: los bloques ya guardados se saltean.
 Uso (desde la raíz del proyecto):
     .venv/Scripts/python src/descarga_kiva.py                 # muestra completa
     .venv/Scripts/python src/descarga_kiva.py --limite 500    # prueba: 500 IDs por año
+    .venv/Scripts/python src/descarga_kiva.py --todos         # todos los IDs desde 2023
     .venv/Scripts/python src/descarga_kiva.py --socios        # datos de los socios
 
 Los préstamos se piden con la búsqueda lend.loans filtrando por loanIds y
@@ -118,11 +119,21 @@ def guardar_jsonl_gz(ruta, filas):
     temporal.replace(ruta)
 
 
-def descargar(salida, anios, por_anio, limite, por_peticion, por_archivo, pausa, semilla):
-    salida.mkdir(parents=True, exist_ok=True)
+def nueva_sesion():
     sesion = requests.Session()
     sesion.headers.update({"User-Agent": "kiva-predictiva/1.0"})
+    return sesion
 
+
+def id_maximo(sesion, pausa):
+    """Mayor ID entre los 100 préstamos publicados más recientemente (newest
+    ordena por fecha, no por ID)."""
+    query = "{ lend { loans(filters: {status: all}, sortBy: newest, limit: 100) { values { id } } } }"
+    return max(v["id"] for v in consultar(sesion, query, pausa)["lend"]["loans"]["values"])
+
+
+def tareas_muestra(salida, anios, por_anio, limite, por_archivo, semilla):
+    """Bloques de la muestra aleatoria por año."""
     tareas = []
     for anio in anios:
         ids = muestra_ids(anio, por_anio, semilla)[: limite or por_anio]
@@ -130,6 +141,25 @@ def descargar(salida, anios, por_anio, limite, por_peticion, por_archivo, pausa,
             bloque = ids[k : k + por_archivo]
             nombre = f"prestamos_{anio}_{k // por_archivo:03d}_{len(bloque)}.jsonl.gz"
             tareas.append((salida / nombre, bloque))
+    return tareas
+
+
+def tareas_todos(salida, desde, hasta, por_archivo):
+    """Bloques de IDs contiguos [desde, hasta]. Las ventanas están alineadas a
+    `desde`, así que al subir `hasta` solo se agregan bloques nuevos. Un último
+    bloque incompleto lleva el ID final en el nombre; si después se baja el
+    bloque completo, los préstamos repetidos se descartan por id al procesar."""
+    tareas = []
+    for inicio in range(desde, hasta + 1, por_archivo):
+        fin = min(inicio + por_archivo - 1, hasta)
+        sufijo = "" if fin - inicio + 1 == por_archivo else f"_hasta_{fin}"
+        tareas.append((salida / f"todos_{inicio}{sufijo}.jsonl.gz", list(range(inicio, fin + 1))))
+    return tareas
+
+
+def descargar(salida, tareas, por_peticion, pausa):
+    salida.mkdir(parents=True, exist_ok=True)
+    sesion = nueva_sesion()
 
     pendientes = [(r, b) for r, b in tareas if not r.exists()]
     log.info("Bloques: %d en total, %d ya guardados, %d pendientes",
@@ -156,7 +186,9 @@ def descargar(salida, anios, por_anio, limite, por_peticion, por_archivo, pausa,
 def descargar_socios(salida, pausa, por_peticion=8):
     """Datos actuales de cada socio presente en los bloques descargados."""
     ejemplo = {}
-    for ruta in sorted(salida.glob("prestamos_*.jsonl.gz")):
+    for ruta in sorted(salida.glob("*.jsonl.gz")):
+        if ruta.name == "socios.jsonl.gz":
+            continue
         with gzip.open(ruta, "rt", encoding="utf-8") as f:
             for linea in f:
                 p = json.loads(linea)
@@ -164,8 +196,7 @@ def descargar_socios(salida, pausa, por_peticion=8):
                     ejemplo.setdefault(p["partnerId"], p["id"])
     log.info("Socios distintos: %d", len(ejemplo))
 
-    sesion = requests.Session()
-    sesion.headers.update({"User-Agent": "kiva-predictiva/1.0"})
+    sesion = nueva_sesion()
     socios = []
     items = sorted(ejemplo.items())
     for k in range(0, len(items), por_peticion):
@@ -191,6 +222,11 @@ def main():
     p.add_argument("--pausa", type=float, default=0.5, help="segundos entre peticiones")
     p.add_argument("--semilla", type=int, default=42)
     p.add_argument("--socios", action="store_true", help="bajar los datos de los socios")
+    p.add_argument("--todos", action="store_true",
+                   help="bajar todos los IDs contiguos de --desde a --hasta (en lugar de la muestra)")
+    p.add_argument("--desde", type=int, default=RANGOS_ID[2023][0], help="primer ID con --todos")
+    p.add_argument("--hasta", type=int, default=None,
+                   help="último ID con --todos (por defecto, el más reciente publicado)")
     a = p.parse_args()
 
     sys.stdout.reconfigure(encoding="utf-8")
@@ -202,9 +238,14 @@ def main():
     )
     if a.socios:
         descargar_socios(a.salida, a.pausa)
+        return
+    if a.todos:
+        hasta = a.hasta or id_maximo(nueva_sesion(), a.pausa)
+        log.info("Todos los IDs de %d a %d", a.desde, hasta)
+        tareas = tareas_todos(a.salida, a.desde, hasta, a.por_archivo)
     else:
-        descargar(a.salida, a.anios, a.por_anio, a.limite, min(a.por_peticion, 100),
-                  a.por_archivo, a.pausa, a.semilla)
+        tareas = tareas_muestra(a.salida, a.anios, a.por_anio, a.limite, a.por_archivo, a.semilla)
+    descargar(a.salida, tareas, min(a.por_peticion, 100), a.pausa)
 
 
 if __name__ == "__main__":

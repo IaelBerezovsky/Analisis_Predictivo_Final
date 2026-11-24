@@ -44,12 +44,13 @@ pip install -r requirements.txt
 Los datos no están en el repositorio. Para regenerarlos:
 
 ```bash
-python src/descarga_kiva.py            # 25.000 IDs aleatorios por año, 2023-2026 (~1 h)
+python src/descarga_kiva.py --todos    # todos los préstamos desde 2023 (~775.000 IDs, ~6,5 h, ~205 MB)
 python src/descarga_kiva.py --socios   # datos de los socios (organizaciones de campo)
 ```
 
 - La descarga es reanudable: si se corta, al volver a correrla sigue desde el último bloque guardado.
-- La muestra es fija (semilla 42), así que se obtienen los mismos IDs en cualquier máquina.
+- Sin `--todos` baja una muestra fija de 25.000 IDs aleatorios por año (semilla 42, ~1 h).
+- `--desde` / `--hasta`: rango de IDs con `--todos` (por defecto, desde el primer préstamo de 2023 hasta el más reciente).
 - Los préstamos que hoy están publicados pueden cambiar de estado, por lo que una descarga posterior puede dar valores distintos para los más recientes.
 
 Opciones útiles:
