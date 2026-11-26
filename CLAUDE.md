@@ -7,7 +7,7 @@
 - en_riesgo = 1 si se financió en más de 21 días desde fundraisingDate, si expiró, o si al descargarlo seguía en fundraising con más de 21 días publicado (fecha de descarga = mtime del bloque); 0 si se financió en 21 días o menos. Refunded con raisedDate: target normal.
 - Excluidos: fundraising con ≤ 21 días (resultado desconocido; todos publicados después del 2/11/2026, quedaban fuera de rango igual) y refunded sin raisedDate.
 - Dataset final: 739.380 préstamos, en_riesgo 26,7% (train 482.907, 26,65%; test 256.473, 26,90%). Expirados 0,2%: la clase positiva es casi toda "tardó más de 21 días".
-- Feb-jun 2025 (final de train) es un período de financiamiento mucho más rápido: en_riesgo 16% en feb, 1,2% en mar, 2,4% en abr, 16% en may, 13% en jun (p90 de días ~16 vs ~33). No es error de datos. El resto de los meses va de ~20% a ~36%. Tenerlo en cuenta en la validación temporal.
+- Feb-jun 2025 (final de train) es un período de financiamiento mucho más rápido: en_riesgo 16% en feb, 1,2% en mar, 2,4% en abr, 16% en may, 13% en jun (p90 de días ~16 vs ~33). El resto de los meses va de ~20% a ~36%. Decisión (diagnóstico en notebooks/00_diagnostico_2025.ipynb): es un régimen real de financiamiento rápido, de toda la plataforma (todos los socios grandes, misma mezcla, menos prestamistas por préstamo), causa no identificada. Se deja en train; la CV temporal usa varios folds (no solo el final de train) y se agregan variables del estado de la plataforma al momento de publicar.
 
 ## Datos
 - Fuente: API GraphQL pública https://gateway.production.kiva.org/graphql (api.kivaws.org da 403; los snapshots CSV no están disponibles).
@@ -20,8 +20,11 @@
 - Los datos no se suben al repo: se regeneran con el script.
 
 ## Clasificación de campos (LoanPartner / LoanBasic)
-- Conocidos al publicar (candidatos a variables): loanAmount, minNoteSize, borrowerCount, gender, sector, activity, geocode (country isoCode/region, city, state, latitude, longitude), description, use, whySpecial, originalLanguage, repaymentInterval, lenderRepaymentTerm, terms (currency, flexibleFundraisingEnabled, lossLiabilityCurrencyExchange, lossLiabilityNonpayment), distributionModel / __typename (socio o directo), partnerId, anonymizationLevel, plannedExpirationDate − fundraisingDate (ventana: 35 días en el 98%), fundraisingDate (día, hora, mes), disbursalDate (desembolso previo: 98% antes de publicar), previousLoanId, video, image, LoanDirect: trusteeId, yearsInBusiness, ageAtTimeOfLoan.
+- Conocidos al publicar (candidatos a variables): loanAmount, borrowerCount, gender, sector, activity, geocode (country isoCode/region, city, state, latitude, longitude), description, use, whySpecial, originalLanguage, repaymentInterval, lenderRepaymentTerm, terms (currency, flexibleFundraisingEnabled, lossLiabilityCurrencyExchange, lossLiabilityNonpayment), distributionModel / __typename (socio o directo), partnerId, anonymizationLevel, plannedExpirationDate − fundraisingDate (ventana: 35 días en el 98%), fundraisingDate (día, hora, mes), disbursalDate solo como dias_desembolso_previo y desembolsado_antes (ver Dudosos), previousLoanId, video, image, LoanDirect: trusteeId, yearsInBusiness, ageAtTimeOfLoan.
 - Posteriores a la publicación (leakage, nunca en X): status, statusLabel, raisedDate, expiredDate, refundedDate, defaultedDate, endedDate, lenders, lendingActions, loanFundraisingInfo (fundedAmount, reservedAmount, isExpiringSoon), teams, comments, updates, managedAccountLending, paidAmount, arrearsAmount, delinquent, hasCurrencyExchangeLossLenders, endorser, journalCount, repayments.
+- Verificados en notebooks/00 (reconsulta a las 3 h):
+  - disbursalDate: posterior a fundraisingDate en 2,2% de train y 1,3% de test; en esos casos el 84% es posterior a raisedDate (leakage). procesamiento.py deja dias_desembolso_previo (fundraisingDate − disbursalDate, en días, solo si disbursalDate ≤ fundraisingDate; NaN en el resto) y desembolsado_antes; la cruda se saca.
+  - minNoteSize: 5 en el 100% (no cambia con la antigüedad ni en 3 h). Constante: se saca.
 - Dudosos (verificar antes de usar):
   - Matching (isMatchable, matcherName, matchRatio, matchingText, simultaneousMatching): es el estado actual; se borra al financiarse (2 de 1.936 con matcher). No sirve como histórico.
   - inPfp, pfpMinLenders, dafEligible: estado actual.
@@ -45,6 +48,7 @@
   - Socio: solo socio_nombre, socio_inicio, socio_sector, socio_cobra_intereses (los indicadores son de hoy y no entran).
   - tag_* (50) y theme_* (28) booleanas con el vocabulario de todo el crudo (no es un ajuste a los datos); filtrar las raras con train en features.py.
 - src/features.py, src/modelado.py: vacíos por ahora.
+- notebooks/00_diagnostico_2025.ipynb: diagnóstico de feb-jun 2025, disbursalDate y minNoteSize (corrido con el dataset de dd7e7af, que tenía esas columnas crudas; no se re-ejecuta).
 - notebooks/01_datos.ipynb: sección "Dataset" (fuente, exclusiones, tamaño, target por mes, calidad, limitaciones).
 - notebooks/: EDA y modelos. data/raw, data/processed (fuera de git). models/ (los .pkl fuera de git). presentacion/.
 - registro_modelos.csv: una fila por experimento (métricas sobre test y CV en train).
@@ -62,9 +66,10 @@
 - Paso 0 hecho: estructura, venv, esquema, script de descarga.
 - Descarga completa hecha con --todos (población, no muestra) y socios. Tags y themes verificados (ver Clasificación).
 - Paso 1 hecho: dataset en data/processed y notebooks/01_datos.ipynb.
+- Diagnóstico feb-jun 2025, disbursalDate y minNoteSize hecho (notebooks/00).
 - Calidad: 0 duplicados, 0 raisedDate < fundraisingDate, 0 montos ≤ 0. Ventana ≠ 35 días: 8.609 (1,2%; 45 días 0,6%). ~20.900 financiados después de plannedExpirationDate, 1.687 en más de 36 días (máx. 173): Kiva extiende plazos; no afecta la target.
 
 ## Próximos pasos
-1. EDA en notebooks/02 (solo train; incluye verificar los campos dudosos y el período feb-jun 2025).
-2. features.py (historial del socio con datos previos a cada préstamo, encodings con train).
-3. Modelo base y registro en registro_modelos.csv.
+1. EDA en notebooks/03_eda.ipynb (solo train), con exploración del estado de la plataforma y del historial del socio.
+2. features.py (estado de la plataforma e historial del socio con datos previos a cada préstamo, encodings con train).
+3. Modelo base con CV temporal de varios folds y registro en registro_modelos.csv.

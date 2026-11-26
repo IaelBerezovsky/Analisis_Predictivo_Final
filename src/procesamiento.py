@@ -113,7 +113,6 @@ def aplanar(crudo, socios):
         **{f: pd.to_datetime(col(f), utc=True) for f in COLUMNAS_FECHA},
         "fecha_descarga": c["fecha_descarga"],
         "loanAmount": pd.to_numeric(c["loanAmount"]),
-        "minNoteSize": pd.to_numeric(c["minNoteSize"]),
         "borrowerCount": c["borrowerCount"].astype("Int64"),
         "gender": c["gender"],
         "anonymizationLevel": c["anonymizationLevel"],
@@ -139,6 +138,13 @@ def aplanar(crudo, socios):
         "yearsInBusiness": col("yearsInBusiness"),  # categoría (p. ej. "five_year")
         "ageAtTimeOfLoan": pd.to_numeric(col("ageAtTimeOfLoan")),
     })
+
+    # disbursalDate posterior a la publicación se actualiza al desembolsar (84% después de
+    # raisedDate, ver notebooks/00): solo se usa el desembolso previo y la cruda no queda.
+    antes = p["disbursalDate"] <= p["fundraisingDate"]
+    p["dias_desembolso_previo"] = ((p["fundraisingDate"] - p["disbursalDate"]) / pd.Timedelta(days=1)).where(antes)
+    p["desembolsado_antes"] = antes.fillna(False).astype(bool)
+    p = p.drop(columns="disbursalDate")
 
     s = socios[list(SOCIO_ESTATICO)].rename(columns=SOCIO_ESTATICO)
     s["partnerId"] = s["partnerId"].astype("Int64")
