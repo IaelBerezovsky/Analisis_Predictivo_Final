@@ -158,6 +158,18 @@ def comparar_contra_referencia(oof_modelo, oof_referencia, folds_minimos=5, alfa
             "mejora_de_verdad": bool(media > 0 and ganados >= folds_minimos and total["diferencia"] > 0 and total["p"] < alfa)}
 
 
+def calibracion_por_fold(prediccion):
+    """Por fold: n, % real en riesgo, probabilidad media predicha y log loss (desde un resultado de
+    evaluar_modelo, un DataFrame de predicciones/ o la ruta a uno)."""
+    d = _a_predicciones(prediccion)
+    filas = []
+    for fold, g in d.groupby("fold", sort=True):
+        p = np.clip(g["puntaje"].to_numpy(float), 1e-15, 1 - 1e-15)
+        filas.append({"fold": fold, "n": len(g), "% real": 100 * g["en_riesgo"].mean(), "% predicho medio": 100 * p.mean(),
+                      "log loss": log_loss(g["en_riesgo"], p, labels=[0, 1])})
+    return pd.DataFrame(filas).set_index("fold")
+
+
 def chequeo_calibracion(y, p, bins=10):
     """Log loss y curva de calibración por deciles de puntaje (solo para el modelo final)."""
     df = pd.DataFrame({"y": np.asarray(y, float), "p": np.clip(np.asarray(p, float), 1e-15, 1 - 1e-15)})
@@ -221,9 +233,14 @@ def cargar_referencia(ruta=REFERENCIA):
     return json.loads(Path(ruta).read_text(encoding="utf-8"))
 
 
-def tipos_por_columna(conjunto, ref=None):
-    """Listas de columnas numéricas, categóricas y booleanas del conjunto."""
+def tipos_por_columna(conjunto, ref=None, columnas=None):
+    """Listas de columnas numéricas, categóricas y booleanas del conjunto (solo las de `columnas`, si se da)."""
     cols = F.columnas(conjunto, ref or cargar_referencia())
+    if columnas is not None:
+        faltan = set(columnas) - set(cols)
+        if faltan:
+            raise ValueError(f"Columnas que no están en el conjunto {conjunto}: {sorted(faltan)}")
+        cols = {c: tc for c, tc in cols.items() if c in set(columnas)}
     return {t: [c for c, tc in cols.items() if tc == t] for t in ("numerica", "categorica", "booleana")}
 
 
@@ -233,22 +250,57 @@ def tipo_de_modelo(modelo):
         return "lightgbm"
     if "catboost" in nombre:
         return "catboost"
+    if any(s in nombre for s in ("xgb", "randomforest", "extratrees")):
+        return "arbol_ordinal"
     return "otro"
 
 
-def preprocesador(conjunto, tipo_modelo, ref=None):
-    """ColumnTransformer para el conjunto ("reducido" o "completo"). Se ajusta siempre dentro del fold.
+class OrdinalPorTasa(BaseEstimator, TransformerMixin):
+    """Codifica cada categórica como un entero: las categorías (con las de < `minimo` filas y las no vistas
+    agrupadas en "otras") se ordenan por su % de positivos en el fit. Un corte de árbol sobre ese entero
+    separa categorías de riesgo bajo y alto (como hace LightGBM con sus categóricas)."""
+
+    def __init__(self, minimo=MIN_CATEGORIA):
+        self.minimo = minimo
+
+    def fit(self, X, y):
+        self.raras_ = AgruparRaras(self.minimo).fit(X)
+        Xr = self.raras_.transform(X)
+        y = pd.Series(np.asarray(y, float), index=Xr.index)
+        self.codigos_ = {}
+        for c in Xr:
+            tasa = y.groupby(Xr[c]).mean().sort_values(kind="stable")
+            if OTRAS not in tasa.index:
+                tasa[OTRAS] = y.mean()  # las no vistas: tasa global del train
+                tasa = tasa.sort_values(kind="stable")
+            self.codigos_[c] = {cat: float(i) for i, cat in enumerate(tasa.index)}
+        self.feature_names_in_ = np.asarray(Xr.columns, dtype=object)
+        return self
+
+    def transform(self, X):
+        Xr = self.raras_.transform(X)
+        return pd.DataFrame({c: Xr[c].map(self.codigos_[c]).astype(float) for c in Xr}, index=Xr.index)
+
+    def get_feature_names_out(self, input_features=None):
+        return self.feature_names_in_
+
+
+def preprocesador(conjunto, tipo_modelo, ref=None, columnas=None):
+    """ColumnTransformer para el conjunto ("reducido" o "completo"), opcionalmente solo con `columnas`.
+    Se ajusta siempre dentro del fold.
 
     - "otro" (logística, LDA, QDA, NB, kNN, SVM): categorías raras (< 30 en el train del fold) y no vistas
-      → "otras", one-hot; numéricas con RobustScaler; booleanas como 0/1. Solo con el conjunto reducido
-      (el completo tiene lat/lon con NaN).
+      → "otras", one-hot; numéricas con RobustScaler; booleanas como 0/1. Sin lat/lon (tienen NaN).
     - "lightgbm": categóricas como dtype category (nativas), numéricas y booleanas sin tocar.
     - "catboost": categóricas como texto (CatBoost las codifica; pasar cat_features), resto sin tocar.
+    - "arbol_ordinal" (Random Forest, Extra Trees, XGBoost): categóricas como entero ordenado por el % en
+      riesgo del train del fold (OrdinalPorTasa); numéricas sin tocar (lat/lon con NaN: estos árboles los
+      manejan); booleanas como 0/1.
     """
-    t = tipos_por_columna(conjunto, ref)
+    t = tipos_por_columna(conjunto, ref, columnas)
     if tipo_modelo == "otro":
-        if conjunto == "completo":
-            raise ValueError("El conjunto completo tiene lat/lon con NaN: es solo para árboles")
+        if "lat" in t["numerica"] or "lon" in t["numerica"]:
+            raise ValueError("lat/lon tienen NaN: el conjunto completo es solo para árboles")
         ct = ColumnTransformer([
             ("num", RobustScaler(), t["numerica"]),
             ("cat", Pipeline([("raras", AgruparRaras()),
@@ -265,6 +317,12 @@ def preprocesador(conjunto, tipo_modelo, ref=None):
         ct = ColumnTransformer([
             ("num", "passthrough", t["numerica"]),
             ("cat", FunctionTransformer(_a_texto, feature_names_out="one-to-one"), t["categorica"]),
+            ("bool", FunctionTransformer(_a_float, feature_names_out="one-to-one"), t["booleana"]),
+        ], verbose_feature_names_out=False)
+    elif tipo_modelo == "arbol_ordinal":
+        ct = ColumnTransformer([
+            ("num", "passthrough", t["numerica"]),
+            ("cat", OrdinalPorTasa(), t["categorica"]),
             ("bool", FunctionTransformer(_a_float, feature_names_out="one-to-one"), t["booleana"]),
         ], verbose_feature_names_out=False)
     else:
@@ -344,14 +402,44 @@ def _muestra_estratificada(y, n, semilla):
     return np.sort(np.concatenate(partes))
 
 
-def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=None, prep=None, muestra_train=None):
+def _ajustar_con_parada(est, prep, Xf, yf, Xe, ye, rondas):
+    """Ajusta prep con Xf y un boosting (LightGBM, XGBoost o CatBoost) con parada temprana sobre (Xe, ye).
+    Devuelve (pipeline ajustado, cantidad de árboles elegida)."""
+    Xft = prep.fit_transform(Xf, yf)
+    Xet = prep.transform(Xe)
+    nombre = type(est).__name__.lower()
+    if "lgbm" in nombre:
+        import lightgbm as lgb
+        est.fit(Xft, yf, eval_set=[(Xet, ye)], eval_metric="auc", callbacks=[lgb.early_stopping(rondas, verbose=False)])
+        iteraciones = est.best_iteration_
+    elif "xgb" in nombre:
+        est.set_params(early_stopping_rounds=rondas, eval_metric="auc")
+        est.fit(Xft, yf, eval_set=[(Xet, ye)], verbose=False)
+        iteraciones = est.best_iteration + 1
+    elif "catboost" in nombre:
+        est.set_params(od_type="Iter", od_wait=rondas, eval_metric="AUC", use_best_model=True)
+        est.fit(Xft, yf, eval_set=(Xet, ye))
+        iteraciones = est.get_best_iteration() + 1
+    else:
+        raise ValueError(f"Parada temprana no implementada para {type(est).__name__}")
+    return Pipeline([("prep", prep), ("modelo", est)]), iteraciones
+
+
+def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=None, prep=None, muestra_train=None,
+                   columnas=None, parada_temprana=None):
     """CV temporal (6 folds trimestrales). datos: features de la partición train, con id, fundraisingDate
     y en_riesgo. Los préstamos en_calentamiento se descartan antes de armar los folds.
 
     conjunto: "reducido" / "completo" (preprocesador del tipo de modelo) o una lista de columnas numéricas
     (StandardScaler ajustado en el fold, salvo que se pase prep; prep="passthrough" no transforma).
+    columnas: con un conjunto con nombre, usar solo esas columnas originales (subconjunto).
     muestra_train: si se da, cada fold entrena con una muestra estratificada de ese tamaño y valida con
-    el fold completo. El resultado incluye n de entrenamiento y segundos por fold (tiempos).
+    el fold completo.
+    parada_temprana: dict {"semanas": 6, "rondas": 100} para LightGBM/XGBoost/CatBoost. En cada fold, el
+    train se parte en dos: lo publicado hasta `semanas` antes del fin del train del fold (antes del margen)
+    entrena, y esas últimas semanas deciden cuándo parar. No se reentrena con ellas. El fold de
+    validación nunca se usa para parar.
+    El resultado incluye n de entrenamiento, segundos y árboles elegidos por fold (tiempos).
     Devuelve dict con métricas por fold (DataFrame), media, desvío, predicciones out-of-fold (oof, NaN
     fuera de los trimestres de validación), y el id y el fold de cada fila."""
     tipo_modelo = tipo_modelo or tipo_de_modelo(modelo)
@@ -360,7 +448,7 @@ def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=No
     datos = sin_calentamiento(datos)
     folds = folds or folds_temporales(datos["fundraisingDate"])
     if isinstance(conjunto, str):
-        t = tipos_por_columna(conjunto, ref)
+        t = tipos_por_columna(conjunto, ref, columnas)
         X = datos[t["numerica"] + t["categorica"] + t["booleana"]]
     else:
         X = datos[list(conjunto)]
@@ -375,17 +463,27 @@ def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=No
         if prep is not None:
             paso = prep if prep == "passthrough" else clone(prep)
         elif isinstance(conjunto, str):
-            paso = preprocesador(conjunto, tipo_modelo, ref)
+            paso = preprocesador(conjunto, tipo_modelo, ref, columnas)
         else:
             paso = StandardScaler().set_output(transform="pandas")
-        pipe = Pipeline([("prep", paso), ("modelo", est)])
         tr = fo["train"][_muestra_estratificada(y[fo["train"]], muestra_train, 0)]
         inicio = time.perf_counter()
-        pipe.fit(X.iloc[tr], y[tr])
+        iteraciones, n_parada = np.nan, 0
+        if parada_temprana:
+            corte = fo["fin_train"] - pd.Timedelta(weeks=parada_temprana.get("semanas", 6))
+            en_parada = (datos["fundraisingDate"].iloc[tr] >= corte).to_numpy()
+            tr_fit, tr_es = tr[~en_parada], tr[en_parada]
+            pipe, iteraciones = _ajustar_con_parada(est, paso, X.iloc[tr_fit], y[tr_fit], X.iloc[tr_es], y[tr_es],
+                                                    parada_temprana.get("rondas", 100))
+            n_parada = len(tr_es)
+            tr = tr_fit
+        else:
+            pipe = Pipeline([("prep", paso), ("modelo", est)])
+            pipe.fit(X.iloc[tr], y[tr])
         seg_fit = time.perf_counter() - inicio
         p = pipe.predict_proba(X.iloc[fo["val"]])[:, 1]
-        tiempos.append({"fold": fo["fold"], "n_train": len(tr), "seg_entrenamiento": seg_fit,
-                        "seg_total": time.perf_counter() - inicio})
+        tiempos.append({"fold": fo["fold"], "n_train": len(tr), "n_parada": n_parada, "arboles": iteraciones,
+                        "seg_entrenamiento": seg_fit, "seg_total": time.perf_counter() - inicio})
         oof.iloc[fo["val"]] = p
         fold_de.iloc[fo["val"]] = fo["fold"]
         filas.append({"fold": fo["fold"], **metricas(y[fo["val"]], p)})
