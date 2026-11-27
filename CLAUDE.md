@@ -50,6 +50,7 @@
 - src/features.py, src/modelado.py: vacíos por ahora.
 - notebooks/00_diagnostico_2025.ipynb: diagnóstico de feb-jun 2025, disbursalDate y minNoteSize (corrido con el dataset de dd7e7af, que tenía esas columnas crudas; no se re-ejecuta).
 - notebooks/01_datos.ipynb: sección "Dataset" (fuente, exclusiones, tamaño, target por mes, calidad, limitaciones).
+- notebooks/02_eda.ipynb: EDA solo con train (~3 min). Conclusiones al final; resumen en "Hallazgos del EDA".
 - notebooks/: EDA y modelos. data/raw, data/processed (fuera de git). models/ (los .pkl fuera de git). presentacion/.
 - registro_modelos.csv: una fila por experimento (métricas sobre test y CV en train).
 
@@ -62,14 +63,29 @@
 - requests usa truststore (certificados del sistema): en esta máquina Avast intercepta TLS con su propia CA.
 - La computadora es una notebook: para corridas largas, cargador conectado y tapa abierta.
 
+## Hallazgos del EDA (train)
+- Prometen (AUC univariada): log_monto 0,83 (0,81 dentro de socio: no es solo proxy del socio); socio (TE 0,79) o su historial dinámico socio_pct_riesgo_90d_suav 0,78 (préstamos del socio publicados entre 111 y 21 días antes, suavizado con peso 20); país/moneda 0,76/0,75 (casi lo mismo que el socio: 33 de 76 países tienen un solo socio); lenderRepaymentTerm 0,68; activity 0,64; idioma, gender, repaymentInterval, perdida_cambio, flexibleFundraisingEnabled, socio_cobra_intereses, borrowerCount, n_themes.
+- Estado de la plataforma (calculado en grilla horaria con préstamos publicados antes de t; verificado sin información futura): por préstamo separa poco (AUC 0,54-0,60), por semana acompaña al % en riesgo (corr. hasta 0,70); refleja el régimen de feb-jun 2025 pero no anticipa su comienzo. Recomendadas: riesgo_rezagado_21a28d y financiado_cohorte_2a3d (ρ −0,05 entre sí); recaudando como alternativa.
+- Descartar: perdida_impago, tiene_prestamo_previo, tiene_video, anonymizationLevel (constantes), ageAtTimeOfLoan, yearsInBusiness (solo LoanDirect), día de la semana, hora y mes (sin señal o aprendería el régimen), socio_antiguedad_anios, largo de los textos. Las palabras de la descripción que más separan identifican socios.
+- lat/lon faltan en el 4,7% (54% en riesgo): es efecto del socio (CAURIE, PADECOMSM); dentro de socio +2,6 pp. Usar indicador de faltante.
+- Redundancias (Spearman ≥ 0,7): log_monto y log_monto_por_prestatario (0,86), historial completo y de 90 días (0,87), ventanas de velocidad entre sí.
+
+## Decisiones de modelado (después del EDA)
+- Descartadas: perdida_impago, tiene_prestamo_previo, tiene_video, anonymizationLevel, ageAtTimeOfLoan, yearsInBusiness, socio_antiguedad_anios, ventana_dias (Kiva extiende plazos: posible leakage), día/hora/mes de publicación. El texto queda fuera del modelo principal (experimento opcional al final).
+- Dos conjuntos: REDUCIDO (logística, LDA, QDA, Naive Bayes, kNN, SVM), sin redundantes; COMPLETO (árboles) = REDUCIDO + log_monto_por_prestatario, historial del país, moneda, país, región, activity, lat, lon. La validación decide si COMPLETO mejora en los árboles.
+- Métrica principal: AUC-ROC. Complementaria: recall en el top k% (k = 5, 10, 15, 20, 30, 40, 50%): de todos los en riesgo, qué % queda en el k% con mayor puntaje. Log loss y curva de calibración solo como chequeo del modelo final.
+- CV temporal: un fold por trimestre, validación de 2024-T1 a 2025-T2 (6 folds), ventana expansiva, margen de 35 días entre el último préstamo de entrenamiento y el primero de validación.
+- Faltantes: ningún valor inventado; cada vacío se completa con un valor que significa algo, igual para todos los modelos (lat/lon quedan NaN, solo en COMPLETO).
+- Categorías: LightGBM/CatBoost con manejo nativo; el resto agrupa las categorías con < 30 préstamos en el train del fold (y las no vistas) en "otras" antes del one-hot.
+
 ## Estado actual
 - Paso 0 hecho: estructura, venv, esquema, script de descarga.
 - Descarga completa hecha con --todos (población, no muestra) y socios. Tags y themes verificados (ver Clasificación).
 - Paso 1 hecho: dataset en data/processed y notebooks/01_datos.ipynb.
-- Diagnóstico feb-jun 2025, disbursalDate y minNoteSize hecho (notebooks/00).
+- Diagnóstico feb-jun 2025, disbursalDate y minNoteSize hecho (notebooks/00); procesamiento.py ya tiene dias_desembolso_previo/desembolsado_antes y no tiene minNoteSize.
+- EDA hecho (notebooks/02_eda.ipynb).
 - Calidad: 0 duplicados, 0 raisedDate < fundraisingDate, 0 montos ≤ 0. Ventana ≠ 35 días: 8.609 (1,2%; 45 días 0,6%). ~20.900 financiados después de plannedExpirationDate, 1.687 en más de 36 días (máx. 173): Kiva extiende plazos; no afecta la target.
 
 ## Próximos pasos
-1. EDA en notebooks/03_eda.ipynb (solo train), con exploración del estado de la plataforma y del historial del socio.
-2. features.py (estado de la plataforma e historial del socio con datos previos a cada préstamo, encodings con train).
-3. Modelo base con CV temporal de varios folds y registro en registro_modelos.csv.
+1. features.py (estado de la plataforma e historial del socio con datos previos a cada préstamo, encodings con train).
+2. Modelo base con CV temporal de varios folds y registro en registro_modelos.csv.
