@@ -1,1 +1,1 @@
-experimento,notebook,fecha_hora,modelo,parametros,n_variables,auc_test,pr_auc_test,log_loss_test,brier_test,umbral,f1_test,auc_cv_media,auc_cv_desvio,notas
+nombre,conjunto,auc_fold1,auc_fold2,auc_fold3,auc_fold4,auc_fold5,auc_fold6,auc_media,auc_desvio,recall_top10,recall_top20,fecha,notas
