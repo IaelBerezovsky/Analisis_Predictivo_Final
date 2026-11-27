@@ -7,12 +7,15 @@ Uso:
 """
 import csv
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.stats import norm, rankdata
 from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin, clone
+from sklearn.linear_model import ARDRegression
 from sklearn.compose import ColumnTransformer
 from sklearn.metrics import log_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
@@ -100,6 +103,59 @@ def recall_top_k(y, p, k):
 def metricas(y, p, ks=KS):
     """AUC-ROC y recall en el top k% para cada k."""
     return {"auc": roc_auc_score(y, p), **{f"recall_top{round(100 * k)}": recall_top_k(y, p, k) for k in ks}}
+
+
+def test_delong(y, p1, p2):
+    """Test de DeLong para dos AUC correlacionadas (mismos préstamos), con el algoritmo rápido de Sun y Xu (2014).
+    Devuelve dict con auc1, auc2, diferencia (auc1 - auc2), desvío de la diferencia, z y p-valor bilateral."""
+    y = np.asarray(y).astype(bool)
+    pos, neg = int(y.sum()), int((~y).sum())
+    v01, v10, aucs = [], [], []
+    for s in (np.asarray(p1, float), np.asarray(p2, float)):
+        sp, sn = s[y], s[~y]
+        tx, ty, tz = rankdata(sp), rankdata(sn), rankdata(np.concatenate([sp, sn]))
+        aucs.append((tz[:pos].sum() - pos * (pos + 1) / 2) / (pos * neg))
+        v01.append((tz[:pos] - tx) / neg)
+        v10.append(1 - (tz[pos:] - ty) / pos)
+    s = np.cov(np.array(v01)) / pos + np.cov(np.array(v10)) / neg
+    var = s[0, 0] + s[1, 1] - 2 * s[0, 1]
+    dif = aucs[0] - aucs[1]
+    desvio = float(np.sqrt(max(var, 0.0)))
+    z = dif / desvio if desvio > 0 else (0.0 if dif == 0 else np.inf * np.sign(dif))
+    return {"auc1": aucs[0], "auc2": aucs[1], "diferencia": dif, "desvio": desvio, "z": z, "p": float(2 * norm.sf(abs(z)))}
+
+
+def _a_predicciones(x):
+    """Predicciones out-of-fold como DataFrame (id, fold, en_riesgo, puntaje), desde un resultado de
+    evaluar_modelo, un DataFrame de predicciones/ o la ruta a uno."""
+    if isinstance(x, dict):
+        ok = x["oof"].notna()
+        return pd.DataFrame({"id": x["id"][ok].to_numpy(), "fold": x["fold"][ok].astype(str).to_numpy(),
+                             "en_riesgo": x["en_riesgo"][ok].to_numpy(), "puntaje": x["oof"][ok].to_numpy()})
+    if isinstance(x, (str, Path)):
+        return pd.read_parquet(x, engine="fastparquet")
+    return x
+
+
+def comparar_contra_referencia(oof_modelo, oof_referencia, folds_minimos=5, alfa=0.05):
+    """Compara un modelo contra la referencia sobre las mismas predicciones out-of-fold.
+
+    Devuelve dict con por_fold (AUC de cada uno, diferencia y DeLong por fold), folds_ganados,
+    dif_auc_media, total (DeLong sobre todas las predicciones out-of-fold juntas) y mejora_de_verdad:
+    AUC media mayor, al menos `folds_minimos` de 6 folds ganados y DeLong total con p < alfa."""
+    m = _a_predicciones(oof_modelo).merge(_a_predicciones(oof_referencia)[["id", "puntaje"]], on="id",
+                                          suffixes=("", "_ref"), validate="one_to_one")
+    filas = []
+    for fold, g in m.groupby("fold", sort=True):
+        d = test_delong(g["en_riesgo"], g["puntaje"], g["puntaje_ref"])
+        filas.append({"fold": fold, "auc modelo": d["auc1"], "auc referencia": d["auc2"], "diferencia": d["diferencia"],
+                      "desvío": d["desvio"], "p DeLong": d["p"]})
+    por_fold = pd.DataFrame(filas).set_index("fold")
+    total = test_delong(m["en_riesgo"], m["puntaje"], m["puntaje_ref"])
+    ganados = int((por_fold["diferencia"] > 0).sum())
+    media = por_fold["auc modelo"].mean() - por_fold["auc referencia"].mean()
+    return {"por_fold": por_fold, "folds_ganados": ganados, "dif_auc_media": media, "total": total,
+            "mejora_de_verdad": bool(media > 0 and ganados >= folds_minimos and total["diferencia"] > 0 and total["p"] < alfa)}
 
 
 def chequeo_calibracion(y, p, bins=10):
@@ -233,12 +289,69 @@ class PuntajeColumna(BaseEstimator, ClassifierMixin):
         return np.column_stack([1 - p, p])
 
 
-def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=None, prep=None):
+class ProbabilidadLineal(BaseEstimator, ClassifierMixin):
+    """Modelo de probabilidad lineal con ARDRegression sobre la target 0/1. predict_proba devuelve la
+    predicción lineal sin recortar como "probabilidad" de la clase 1: sirve como puntaje para ordenar
+    (AUC, recall top k), no como probabilidad calibrada. Con muestra, se ajusta con una muestra
+    estratificada del train."""
+
+    def __init__(self, muestra=None, random_state=0):
+        self.muestra = muestra
+        self.random_state = random_state
+
+    def fit(self, X, y):
+        X, y = np.asarray(X, float), np.asarray(y)
+        idx = _muestra_estratificada(y, self.muestra, self.random_state)
+        self.ard_ = ARDRegression().fit(X[idx], y[idx])
+        self.classes_ = np.array([0, 1])
+        return self
+
+    def predict_proba(self, X):
+        p = self.ard_.predict(np.asarray(X, float))
+        return np.column_stack([1 - p, p])
+
+
+class SeleccionARD(BaseEstimator, TransformerMixin):
+    """Deja las columnas a las que ARDRegression (ajustada en el train del fold, con muestra) no lleva a 0."""
+
+    def __init__(self, muestra=50_000, random_state=0):
+        self.muestra = muestra
+        self.random_state = random_state
+
+    def fit(self, X, y):
+        X = pd.DataFrame(X)
+        idx = _muestra_estratificada(np.asarray(y), self.muestra, self.random_state)
+        ard = ARDRegression().fit(X.to_numpy(float)[idx], np.asarray(y)[idx])
+        self.coef_ = pd.Series(ard.coef_, index=X.columns)
+        self.conservadas_ = list(X.columns[ard.coef_ != 0])
+        return self
+
+    def transform(self, X):
+        return pd.DataFrame(X)[self.conservadas_]
+
+    def get_feature_names_out(self, input_features=None):
+        return np.asarray(self.conservadas_, dtype=object)
+
+
+def _muestra_estratificada(y, n, semilla):
+    """Posiciones de una muestra estratificada por y de tamaño n (todas si n es None o mayor)."""
+    y = np.asarray(y)
+    if n is None or n >= len(y):
+        return np.arange(len(y))
+    rng = np.random.default_rng(semilla)
+    partes = [rng.choice(np.flatnonzero(y == c), size=int(round(n * (y == c).mean())), replace=False)
+              for c in np.unique(y)]
+    return np.sort(np.concatenate(partes))
+
+
+def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=None, prep=None, muestra_train=None):
     """CV temporal (6 folds trimestrales). datos: features de la partición train, con id, fundraisingDate
     y en_riesgo. Los préstamos en_calentamiento se descartan antes de armar los folds.
 
     conjunto: "reducido" / "completo" (preprocesador del tipo de modelo) o una lista de columnas numéricas
     (StandardScaler ajustado en el fold, salvo que se pase prep; prep="passthrough" no transforma).
+    muestra_train: si se da, cada fold entrena con una muestra estratificada de ese tamaño y valida con
+    el fold completo. El resultado incluye n de entrenamiento y segundos por fold (tiempos).
     Devuelve dict con métricas por fold (DataFrame), media, desvío, predicciones out-of-fold (oof, NaN
     fuera de los trimestres de validación), y el id y el fold de cada fila."""
     tipo_modelo = tipo_modelo or tipo_de_modelo(modelo)
@@ -254,7 +367,7 @@ def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=No
     y = datos["en_riesgo"].astype(int).to_numpy()
     oof = pd.Series(np.nan, index=datos.index)
     fold_de = pd.Series(pd.NA, index=datos.index, dtype="string")
-    filas, modelos = [], []
+    filas, modelos, tiempos = [], [], []
     for fo in folds:
         est = clone(modelo)
         if tipo_modelo == "catboost":
@@ -266,14 +379,20 @@ def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=No
         else:
             paso = StandardScaler().set_output(transform="pandas")
         pipe = Pipeline([("prep", paso), ("modelo", est)])
-        pipe.fit(X.iloc[fo["train"]], y[fo["train"]])
+        tr = fo["train"][_muestra_estratificada(y[fo["train"]], muestra_train, 0)]
+        inicio = time.perf_counter()
+        pipe.fit(X.iloc[tr], y[tr])
+        seg_fit = time.perf_counter() - inicio
         p = pipe.predict_proba(X.iloc[fo["val"]])[:, 1]
+        tiempos.append({"fold": fo["fold"], "n_train": len(tr), "seg_entrenamiento": seg_fit,
+                        "seg_total": time.perf_counter() - inicio})
         oof.iloc[fo["val"]] = p
         fold_de.iloc[fo["val"]] = fo["fold"]
         filas.append({"fold": fo["fold"], **metricas(y[fo["val"]], p)})
         modelos.append(pipe)
     por_fold = pd.DataFrame(filas).set_index("fold")
     return {"por_fold": por_fold, "media": por_fold.mean(), "desvio": por_fold.std(), "oof": oof,
+            "tiempos": pd.DataFrame(tiempos).set_index("fold"),
             "id": datos["id"], "fold": fold_de, "en_riesgo": datos["en_riesgo"], "modelos": modelos}
 
 
