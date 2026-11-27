@@ -50,12 +50,13 @@
 - src/features.py: cargar_base → ajustar_referencia (con train sin calentamiento: solo la lista de tags/themes con ≥ 500 préstamos → data/processed/referencia_features.json) → construir_variables (todos los préstamos, ~15 s) → data/processed/features.parquet (id, fundraisingDate, particion, en_calentamiento, en_riesgo + 86 variables). COLUMNAS_REDUCIDO / COLUMNAS_COMPLETO con el tipo de cada una; columnas(conjunto, ref) agrega los tags y themes; DESCRIPCIONES con el valor de reemplazo.
   - Historial (socio, país, global): préstamos publicados entre 111 y 21 días antes; suavizado en cascada con peso 20 (socio → tasa del país → tasa global en t; sin historia global, NaN: solo pasa en el calentamiento). Préstamos directos: un solo "socio" (-1).
   - Estado de la plataforma en grilla horaria (h ≤ t, solo horas anteriores); ventanas vacías: rezagado → tasa global en t, cohorte → último valor anterior (no pasa fuera del calentamiento). monto_relativo_socio: rolling de 365 días cerrado a la izquierda.
-- src/modelado.py: folds_temporales (6 trimestres 2024-T1 a 2025-T2, ventana expansiva, margen 35 días), tabla_folds, metricas (AUC + recall_top_k; empates en orden aleatorio fijo), chequeo_calibracion (log loss + curva), preprocesador(conjunto, tipo_modelo) con tipo "otro" (raras < 30 y no vistas → "otras", one-hot, RobustScaler; solo REDUCIDO), "lightgbm" (dtype category) o "catboost" (texto + cat_features), sin_calentamiento, evaluar_modelo (descarta el calentamiento; métricas por fold, media, desvío, oof), registrar_modelo.
+- src/modelado.py: folds_temporales (6 trimestres 2024-T1 a 2025-T2, ventana expansiva, margen 35 días), tabla_folds, metricas (AUC + recall_top_k; empates en orden aleatorio fijo), chequeo_calibracion (log loss + curva), preprocesador(conjunto, tipo_modelo) con tipo "otro" (raras < 30 y no vistas → "otras", one-hot, RobustScaler; solo REDUCIDO), "lightgbm" (dtype category) o "catboost" (texto + cat_features), sin_calentamiento, evaluar_modelo (descarta el calentamiento; conjunto = "reducido"/"completo" o lista de columnas numéricas con StandardScaler en el fold; devuelve métricas por fold, media, desvío, oof, id, fold y los pipelines), PuntajeColumna (una columna como puntaje, sin entrenar), guardar_predicciones (predicciones/{nombre}.parquet: id, fold, en_riesgo, puntaje; fuera de git), registrar_modelo (reemplaza las filas con el mismo nombre: re-ejecutar no duplica).
 - notebooks/00_diagnostico_2025.ipynb: diagnóstico de feb-jun 2025, disbursalDate y minNoteSize (corrido con el dataset de dd7e7af, que tenía esas columnas crudas; no se re-ejecuta).
 - notebooks/01_datos.ipynb: sección "Dataset" (fuente, exclusiones, tamaño, target por mes, calidad, limitaciones).
 - notebooks/02_eda.ipynb: EDA solo con train (~3 min). Conclusiones al final; resumen en "Hallazgos del EDA".
 - notebooks/03_preparacion.ipynb: construye features.parquet, test de no-leakage (200 préstamos, ~7 min), outliers, reemplazos, categorías raras, tabla de variables.
 - notebooks/04_evaluacion.ipynb: métrica, tabla y línea de tiempo de los folds, chequeo del pipeline con un modelo trivial (~5 min).
+- notebooks/05_baseline.ipynb: chequeo de recaudando en mar-2023, baselines B1-B3 y trivial, gráficos, coeficientes, traducción a negocio.
 - notebooks/: EDA y modelos. data/raw, data/processed (fuera de git). models/ (los .pkl fuera de git). presentacion/.
 - registro_modelos.csv: una fila por experimento de CV (nombre, conjunto, AUC por fold, media y desvío, recall top 10% y 20%, fecha, notas). Las métricas de test se agregan al final.
 
@@ -93,9 +94,15 @@
 - EDA hecho (notebooks/02_eda.ipynb).
 - Variables hechas (features.py, notebooks/03): REDUCIDO 77 (11 numéricas, 6 categóricas, 60 booleanas con 55 tags/themes), COMPLETO 86. Test de no-leakage: 0 diferencias en 200 préstamos (fuera del calentamiento); el control con leakage falla en los 200. Fuera del calentamiento, sin NaN salvo lat/lon (29.234) y sin respaldos de train. Outliers (> p99,5 de train = 7.175 USD) reales: 42% LoanDirect, 46% grupales; no se tocan.
 - Modelado: train sin calentamiento 456.411 (26,8% en riesgo), test 256.473.
+- recaudando en mar-2023 (6.015, contra 6.912 en mar-2024 y ~8.470 en nov-dic 2023) es real, no arrastre: los préstamos de un mes casi no siguen recaudando a mediados del mes subsiguiente (3-18 de ~15.000), el volumen publicado es el de 2024 y el stock es menor porque la recaudación duraba menos (10,8 días de stock contra 13-15).
 - Esquema de evaluación hecho (modelado.py, notebooks/04). Folds (train desde 1/3/2023): n train 146.587 a 387.379; % en riesgo de validación 30,4 / 30,8 / 30,5 / 27,9 / 13,0 / 10,2.
 - Calidad: 0 duplicados, 0 raisedDate < fundraisingDate, 0 montos ≤ 0. Ventana ≠ 35 días: 8.609 (1,2%; 45 días 0,6%). ~20.900 financiados después de plannedExpirationDate, 1.687 en más de 36 días (máx. 173): Kiva extiende plazos; no afecta la target.
 
+- Baselines hechos (notebooks/05, AUC media ± desvío en la CV; recall top 20%):
+  - trivial 0,500; B1 historial del socio como puntaje 0,760 ± 0,043 (42,2%), se degrada de 0,81 en 2024-T1 a 0,69 en 2025-T2.
+  - B2 logística con log_monto 0,844 ± 0,012 (50,3%), estable también en 2025.
+  - B3 logística con log_monto + socio 0,847 ± 0,013 (51,7%): le gana a B1 en los 6 folds, pero a B2 solo en 3 (los primeros de 2024). Coeficientes estandarizados: monto +1,03, socio +0,74 (correlación entre ambas 0,50).
+  - Negocio (B3, folds de 2024): ayudar al 20% de mayor puntaje = ~39.000 préstamos/año, captura el 48% de los en riesgo (~28.000 de 58.500); el 72% de los ayudados está en riesgo (azar: 30%).
+
 ## Próximos pasos
-1. Baseline (logística con REDUCIDO) con evaluar_modelo y registro en registro_modelos.csv.
-2. Resto de los modelos (LDA, QDA, NB, kNN, SVM con REDUCIDO; árboles con REDUCIDO y COMPLETO).
+1. Modelos con REDUCIDO (logística, LDA, QDA, NB, kNN, SVM) y árboles con REDUCIDO y COMPLETO. Referencia a superar: B3 (AUC 0,847, recall top 20% 51,7%), sobre todo en los folds de 2025.

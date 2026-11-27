@@ -12,17 +12,18 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, TransformerMixin, clone
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin, clone
 from sklearn.compose import ColumnTransformer
 from sklearn.metrics import log_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, RobustScaler
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, RobustScaler, StandardScaler
 
 import features as F
 
 RAIZ = Path(__file__).resolve().parents[1]
 REGISTRO = RAIZ / "registro_modelos.csv"
 REFERENCIA = RAIZ / "data" / "processed" / "referencia_features.json"
+PREDICCIONES = RAIZ / "predicciones"
 
 KS = [0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50]
 MARGEN_DIAS = 35
@@ -217,39 +218,86 @@ def preprocesador(conjunto, tipo_modelo, ref=None):
 
 # ----------------------------------------------------------------------------- evaluación
 
-def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=None):
-    """CV temporal (6 folds trimestrales). datos: features de la partición train, con fundraisingDate
-    y en_riesgo. Devuelve dict con métricas por fold (DataFrame), media, desvío y predicciones
-    out-of-fold (Series con NaN fuera de los trimestres de validación). Los préstamos en_calentamiento
-    se descartan antes de armar los folds."""
+class PuntajeColumna(BaseEstimator, ClassifierMixin):
+    """Usa una columna (con valores entre 0 y 1) directamente como puntaje, sin entrenar nada."""
+
+    def __init__(self, columna):
+        self.columna = columna
+
+    def fit(self, X, y=None):
+        self.classes_ = np.array([0, 1])
+        return self
+
+    def predict_proba(self, X):
+        p = pd.DataFrame(X)[self.columna].to_numpy(float)
+        return np.column_stack([1 - p, p])
+
+
+def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=None, prep=None):
+    """CV temporal (6 folds trimestrales). datos: features de la partición train, con id, fundraisingDate
+    y en_riesgo. Los préstamos en_calentamiento se descartan antes de armar los folds.
+
+    conjunto: "reducido" / "completo" (preprocesador del tipo de modelo) o una lista de columnas numéricas
+    (StandardScaler ajustado en el fold, salvo que se pase prep; prep="passthrough" no transforma).
+    Devuelve dict con métricas por fold (DataFrame), media, desvío, predicciones out-of-fold (oof, NaN
+    fuera de los trimestres de validación), y el id y el fold de cada fila."""
     tipo_modelo = tipo_modelo or tipo_de_modelo(modelo)
     if folds is not None and "en_calentamiento" in datos and datos["en_calentamiento"].any():
         raise ValueError("Con folds explícitos, pasar datos ya filtrados con sin_calentamiento()")
     datos = sin_calentamiento(datos)
     folds = folds or folds_temporales(datos["fundraisingDate"])
-    t = tipos_por_columna(conjunto, ref)
-    X = datos[t["numerica"] + t["categorica"] + t["booleana"]]
+    if isinstance(conjunto, str):
+        t = tipos_por_columna(conjunto, ref)
+        X = datos[t["numerica"] + t["categorica"] + t["booleana"]]
+    else:
+        X = datos[list(conjunto)]
     y = datos["en_riesgo"].astype(int).to_numpy()
     oof = pd.Series(np.nan, index=datos.index)
-    filas = []
+    fold_de = pd.Series(pd.NA, index=datos.index, dtype="string")
+    filas, modelos = [], []
     for fo in folds:
         est = clone(modelo)
         if tipo_modelo == "catboost":
             est.set_params(cat_features=t["categorica"])
-        pipe = Pipeline([("prep", preprocesador(conjunto, tipo_modelo, ref)), ("modelo", est)])
+        if prep is not None:
+            paso = prep if prep == "passthrough" else clone(prep)
+        elif isinstance(conjunto, str):
+            paso = preprocesador(conjunto, tipo_modelo, ref)
+        else:
+            paso = StandardScaler().set_output(transform="pandas")
+        pipe = Pipeline([("prep", paso), ("modelo", est)])
         pipe.fit(X.iloc[fo["train"]], y[fo["train"]])
         p = pipe.predict_proba(X.iloc[fo["val"]])[:, 1]
         oof.iloc[fo["val"]] = p
+        fold_de.iloc[fo["val"]] = fo["fold"]
         filas.append({"fold": fo["fold"], **metricas(y[fo["val"]], p)})
+        modelos.append(pipe)
     por_fold = pd.DataFrame(filas).set_index("fold")
-    return {"por_fold": por_fold, "media": por_fold.mean(), "desvio": por_fold.std(), "oof": oof}
+    return {"por_fold": por_fold, "media": por_fold.mean(), "desvio": por_fold.std(), "oof": oof,
+            "id": datos["id"], "fold": fold_de, "en_riesgo": datos["en_riesgo"], "modelos": modelos}
 
 
-def registrar_modelo(nombre, conjunto, resultado, notas="", ruta=REGISTRO):
-    """Agrega una fila a registro_modelos.csv (crea el archivo con encabezado si no existe o está vacío)."""
+def guardar_predicciones(nombre, resultado, carpeta=PREDICCIONES):
+    """Guarda las predicciones out-of-fold (id, fold, en_riesgo, puntaje) en predicciones/{nombre}.parquet."""
+    carpeta = Path(carpeta)
+    carpeta.mkdir(exist_ok=True)
+    ok = resultado["oof"].notna()
+    df = pd.DataFrame({"id": resultado["id"][ok].to_numpy(), "fold": resultado["fold"][ok].astype(str).to_numpy(),
+                       "en_riesgo": resultado["en_riesgo"][ok].to_numpy(), "puntaje": resultado["oof"][ok].to_numpy()})
+    ruta = carpeta / f"{nombre}.parquet"
+    df.to_parquet(ruta, engine="fastparquet", index=False)
+    return ruta
+
+
+def registrar_modelo(nombre, conjunto, resultado, notas="", ruta=REGISTRO, reemplazar=True):
+    """Agrega una fila a registro_modelos.csv (crea el archivo con encabezado si no existe o está vacío).
+    Con reemplazar=True, antes borra las filas con el mismo nombre (re-ejecutar un notebook no duplica)."""
     ruta = Path(ruta)
+    if reemplazar and ruta.exists() and ruta.stat().st_size > 0:
+        previo = pd.read_csv(ruta, dtype=str, keep_default_na=False)
+        previo[previo["nombre"] != nombre].to_csv(ruta, index=False)
     aucs = resultado["por_fold"]["auc"].tolist()
-    fila = {"nombre": nombre, "conjunto": conjunto,
+    fila = {"nombre": nombre, "conjunto": conjunto if isinstance(conjunto, str) else "+".join(conjunto),
             **{f"auc_fold{i}": round(a, 4) for i, a in enumerate(aucs, 1)},
             "auc_media": round(resultado["media"]["auc"], 4), "auc_desvio": round(resultado["desvio"]["auc"], 4),
             "recall_top10": round(resultado["media"]["recall_top10"], 4),
@@ -257,7 +305,7 @@ def registrar_modelo(nombre, conjunto, resultado, notas="", ruta=REGISTRO):
             "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"), "notas": notas}
     nuevo = not ruta.exists() or ruta.stat().st_size == 0
     with ruta.open("a", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNAS_REGISTRO)
+        w = csv.DictWriter(f, fieldnames=COLUMNAS_REGISTRO, lineterminator="\n")
         if nuevo:
             w.writeheader()
         w.writerow(fila)

@@ -1,1 +1,5 @@
 nombre,conjunto,auc_fold1,auc_fold2,auc_fold3,auc_fold4,auc_fold5,auc_fold6,auc_media,auc_desvio,recall_top10,recall_top20,fecha,notas
+trivial,log_monto,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.0,0.0997,0.1993,2026-11-27 16:19,piso: predice la proporción de positivos del train
+B1_historial_socio,socio_pct_riesgo_90d_suav,0.814,0.789,0.7719,0.7388,0.7543,0.6902,0.7597,0.043,0.2376,0.4217,2026-11-27 16:19,"socio_pct_riesgo_90d_suav como puntaje, sin entrenar"
+B2_solo_monto,log_monto,0.837,0.8582,0.8376,0.8479,0.8287,0.8568,0.8444,0.0119,0.2615,0.5034,2026-11-27 16:19,"logística, log_monto estandarizado en el fold"
+B3_monto_socio,log_monto+socio_pct_riesgo_90d_suav,0.8584,0.8626,0.8439,0.8382,0.8274,0.8492,0.8466,0.013,0.2871,0.5172,2026-11-27 16:19,"logística, log_monto y socio_pct_riesgo_90d_suav estandarizados en el fold"
