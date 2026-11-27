@@ -7,8 +7,12 @@ Para un préstamo publicado en t:
 - Las fechas de financiamiento o expiración solo se usan si son anteriores o iguales a t.
 - Los montos de otros préstamos se conocen al publicarlos: se usan los publicados antes de t.
 
-Lo que sale de los datos y no de la historia de cada préstamo (lista de tags y themes, tasas de
-respaldo) se ajusta con la partición train (`ajustar_referencia`) y se aplica igual a todo.
+Lo que sale de los datos y no de la historia de cada préstamo (lista de tags y themes) se ajusta
+con la partición train (`ajustar_referencia`) y se aplica igual a todo.
+
+Calentamiento: los préstamos publicados antes del 1/3/2023 (en_calentamiento) solo sirven como
+historia para las variables de los demás; no se usan para entrenar, validar ni ajustar nada. La
+descarga empieza el 1/1/2023, así que sus variables de historia están incompletas (pueden ser NaN).
 
 Uso:
     base = cargar_base()
@@ -30,13 +34,14 @@ VENTANA_HISTORIAL = (111, 21)  # préstamos publicados entre 111 y 21 días ante
 PESO_SUAVIZADO = 20            # peso de la tasa de referencia, en préstamos
 VENTANA_MONTO = 365            # días para la mediana de montos del socio
 MIN_TAG_TRAIN = 500            # tags y themes con al menos 500 préstamos en train
+INICIO_MODELADO = pd.Timestamp("2023-03-01", tz="UTC")  # antes: período de calentamiento
 T0_GRILLA = pd.Timestamp("2022-12-01", tz="UTC")  # origen de la grilla horaria (antes del primer préstamo)
 SOCIO_DIRECTO = -1             # clave de socio para los préstamos directos (LoanDirect, sin partnerId)
 
 COLUMNAS_BASE = ["id", "fundraisingDate", "raisedDate", "expiredDate", "particion", "en_riesgo", "loanAmount",
                  "borrowerCount", "lenderRepaymentTerm", "dias_desembolso_previo", "desembolsado_antes", "lat", "lon",
                  "partnerId", "pais", "region", "moneda", "activity", "gender", "repaymentInterval", "idioma",
-                 "perdida_cambio", "sector", "flexibleFundraisingEnabled", "tipo"]
+                 "perdida_cambio", "sector", "flexibleFundraisingEnabled", "tipo", "n_themes", "socio_cobra_intereses"]
 
 # Tipo de cada columna: "numerica", "categorica" o "booleana". Los tags y themes que se usan
 # (booleanas, prefijos tag_ y theme_) dependen de train: ver columnas().
@@ -51,7 +56,9 @@ COLUMNAS_REDUCIDO = {
     "recaudando": "numerica",
     "borrowerCount": "numerica",
     "lenderRepaymentTerm": "numerica",
+    "n_themes": "numerica",
     "desembolsado_antes": "booleana",
+    "socio_cobra_intereses": "booleana",
     "falta_geo": "booleana",
     "es_grupal": "booleana",
     "flexibleFundraisingEnabled": "booleana",
@@ -86,10 +93,12 @@ DESCRIPCIONES = {
     "riesgo_rezagado_21a28d": ("% en riesgo (0-1) de los préstamos publicados entre 21 y 28 días antes (toda la plataforma)",
                                "tasa global conocida en t si no hubo publicados"),
     "financiado_cohorte_2a3d": ("% (0-1) de los publicados entre 2 y 3 días antes que ya se financiaron en t",
-                                "mediana de train si no hubo publicados"),
+                                "último valor anterior con publicados (no hizo falta fuera del calentamiento)"),
     "recaudando": ("préstamos publicados antes de t que seguían recaudando en t", ""),
     "borrowerCount": ("cantidad de prestatarios", ""),
     "lenderRepaymentTerm": ("plazo de devolución a los prestamistas (meses)", ""),
+    "n_themes": ("cantidad de themes del préstamo (todos, no solo los frecuentes)", ""),
+    "socio_cobra_intereses": ("el socio cobra intereses (dato actual del socio, estructural)", "False en préstamos directos (no hay socio; tipo los distingue)"),
     "desembolsado_antes": ("el socio desembolsó antes de publicar", ""),
     "falta_geo": ("el préstamo no tiene latitud/longitud", ""),
     "es_grupal": ("más de un prestatario", ""),
@@ -124,17 +133,15 @@ def cargar_base(ruta=PROCESADO / "prestamos.parquet"):
     return base.sort_values(["fundraisingDate", "id"]).reset_index(drop=True)
 
 
+def en_calentamiento(fechas):
+    return fechas < INICIO_MODELADO
+
+
 def ajustar_referencia(base):
-    """Lo que se ajusta con train: lista de tags y themes, y valores de respaldo para t sin historia."""
-    tr = base[base["particion"] == "train"]
+    """Lo que se ajusta con train (sin el calentamiento): la lista de tags y themes."""
+    tr = base[(base["particion"] == "train") & ~en_calentamiento(base["fundraisingDate"])]
     etiquetas = [c for c in base.columns if c.startswith(("tag_", "theme_"))]
-    frecuentes = [c for c in etiquetas if int(tr[c].sum()) >= MIN_TAG_TRAIN]
-    estado = estado_plataforma(tr, tasa_global=pd.Series(np.nan, index=tr.index), respaldo_cohorte=np.nan)[0]
-    return {
-        "etiquetas": frecuentes,
-        "tasa_train": float(tr["en_riesgo"].mean()),
-        "financiado_cohorte_train": float(np.nanmedian(estado["financiado_cohorte_2a3d"])),
-    }
+    return {"etiquetas": [c for c in etiquetas if int(tr[c].sum()) >= MIN_TAG_TRAIN]}
 
 
 def guardar_referencia(ref, ruta=PROCESADO / "referencia_features.json"):
@@ -166,10 +173,11 @@ def _historial(fechas, en_riesgo, grupos=None, desde=VENTANA_HISTORIAL[0], hasta
 
 
 def historial_socio_pais(base, ref):
-    """Historial de 90 días con resultado conocido: global, del país y del socio, suavizados en cascada."""
+    """Historial de 90 días con resultado conocido: global, del país y del socio, suavizados en cascada.
+    Sin historia global (solo en el calentamiento) las tasas quedan NaN."""
     t, y = base["fundraisingDate"], base["en_riesgo"]
     g_n, g_k = _historial(t, y)
-    tasa_global = np.where(g_n > 0, g_k / np.maximum(g_n, 1), ref["tasa_train"])
+    tasa_global = np.where(g_n > 0, g_k / np.maximum(g_n, 1), np.nan)
     p_n, p_k = _historial(t, y, base["pais"].astype(str))
     pais_suav = (p_k + PESO_SUAVIZADO * tasa_global) / (p_n + PESO_SUAVIZADO)
     socio = base["partnerId"].astype("Int64").fillna(SOCIO_DIRECTO).astype("int64")
@@ -195,14 +203,16 @@ def monto_relativo_socio(base):
     return valor, sin
 
 
-def estado_plataforma(base, tasa_global, respaldo_cohorte):
+def estado_plataforma(base, tasa_global):
     """Estado de la plataforma en t, en una grilla horaria: t se redondea hacia abajo a la hora h ≤ t
     y solo se usan préstamos publicados en horas anteriores a h y eventos con fecha ≤ h.
 
     - riesgo_rezagado_21a28d: % en riesgo de los publicados entre 21 y 28 días antes (resultado conocido).
     - financiado_cohorte_2a3d: de los publicados entre 2 y 3 días antes, % financiado en h.
     - recaudando: publicados antes de h que en h no se habían financiado ni expirado.
-    Devuelve (DataFrame, sin_datos) con sin_datos = ventanas vacías (se usan los respaldos)."""
+    Ventanas vacías: el rezagado usa la tasa global conocida en t; la cohorte, el último valor de una
+    hora anterior que sí tuvo publicados (NaN si no hay ninguno).
+    Devuelve (DataFrame, sin_datos) con sin_datos = ventanas vacías."""
     pub = ((base["fundraisingDate"] - T0_GRILLA) // HORA).to_numpy().astype(np.int64)
     if pub.min() < 0:
         raise ValueError("Hay préstamos anteriores al origen de la grilla")
@@ -236,7 +246,7 @@ def estado_plataforma(base, tasa_global, respaldo_cohorte):
     for d in range(2 * 24 + 1, dmax + 1):
         fin_coh[d:] += c[:nh - d, d]
         n_coh[d:] += publicados[:nh - d]
-    coh = fin_coh / np.maximum(n_coh, 1)
+    coh = pd.Series(np.where(n_coh > 0, fin_coh / np.maximum(n_coh, 1), np.nan)).ffill().to_numpy()
 
     # Recaudando: publicados en horas < h menos los terminados (financiados o expirados) con fecha ≤ h
     fin = base["raisedDate"].fillna(base["expiredDate"])
@@ -249,7 +259,7 @@ def estado_plataforma(base, tasa_global, respaldo_cohorte):
     sin_rez, sin_coh = n_rez[pub] == 0, n_coh[pub] == 0
     out = pd.DataFrame({
         "riesgo_rezagado_21a28d": np.where(sin_rez, tasa_global.to_numpy(), rez[pub]),
-        "financiado_cohorte_2a3d": np.where(sin_coh, respaldo_cohorte, coh[pub]),
+        "financiado_cohorte_2a3d": coh[pub],
         "recaudando": recaudando[pub],
     }, index=base.index)
     return out, pd.DataFrame({"rezagado_sin_datos": sin_rez, "cohorte_sin_datos": sin_coh}, index=base.index)
@@ -257,15 +267,16 @@ def estado_plataforma(base, tasa_global, respaldo_cohorte):
 
 def construir_variables(base, ref):
     """Todas las variables para todos los préstamos de base. Devuelve (variables, reemplazos):
-    variables tiene id, fundraisingDate, particion, en_riesgo y las columnas de COLUMNAS_COMPLETO
+    variables tiene id, fundraisingDate, particion, en_calentamiento, en_riesgo y las columnas de COLUMNAS_COMPLETO
     más los tags y themes de ref; reemplazos marca qué préstamos usan cada valor de reemplazo."""
     hist, tasa_global, global_sin = historial_socio_pais(base, ref)
-    estado, estado_sin = estado_plataforma(base, tasa_global, ref["financiado_cohorte_train"])
+    estado, estado_sin = estado_plataforma(base, tasa_global)
     monto_rel, monto_sin = monto_relativo_socio(base)
     v = pd.DataFrame({
         "id": base["id"],
         "fundraisingDate": base["fundraisingDate"],
         "particion": base["particion"],
+        "en_calentamiento": en_calentamiento(base["fundraisingDate"]),
         "en_riesgo": base["en_riesgo"],
         "log_monto": np.log10(base["loanAmount"]),
         **hist[["socio_pct_riesgo_90d_suav", "socio_n_90d"]],
@@ -274,7 +285,9 @@ def construir_variables(base, ref):
         **estado,
         "borrowerCount": base["borrowerCount"].astype(float),
         "lenderRepaymentTerm": base["lenderRepaymentTerm"].astype(float),
+        "n_themes": base["n_themes"].astype(float),
         "desembolsado_antes": base["desembolsado_antes"].astype(bool),
+        "socio_cobra_intereses": base["socio_cobra_intereses"].astype("boolean").fillna(False).astype(bool),
         "falta_geo": base["lat"].isna() | base["lon"].isna(),
         "es_grupal": base["borrowerCount"].astype(float) > 1,
         "flexibleFundraisingEnabled": base["flexibleFundraisingEnabled"].astype(bool),

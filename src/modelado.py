@@ -36,16 +36,18 @@ COLUMNAS_REGISTRO = ["nombre", "conjunto", *[f"auc_fold{i}" for i in range(1, 7)
 
 # ----------------------------------------------------------------------------- folds
 
-def folds_temporales(fechas, margen_dias=MARGEN_DIAS):
+def folds_temporales(fechas, en_calentamiento=None, margen_dias=MARGEN_DIAS):
     """Un fold por trimestre de validación (2024-T1 a 2025-T2), con ventana expansiva.
 
     Validación: préstamos publicados en el trimestre. Entrenamiento: todos los publicados antes del
     inicio del trimestre menos el margen (35 días). En el margen no se entrena ni se valida, porque al
     empezar la validación todavía no se conoce su resultado.
+    Los préstamos en_calentamiento (antes del 1/3/2023) no entran en ningún train ni validación.
     Devuelve una lista de dicts con nombre, fechas límite y las posiciones (np.array) de train y validación.
     """
     f = pd.to_datetime(fechas)
     tz = f.dt.tz
+    usar = np.ones(len(f), bool) if en_calentamiento is None else ~np.asarray(en_calentamiento, bool)
     folds = []
     for trimestre in pd.period_range(PRIMER_TRIMESTRE_VALIDACION, ULTIMO_TRIMESTRE_VALIDACION, freq="Q"):
         inicio = pd.Timestamp(trimestre.start_time).tz_localize(tz)
@@ -54,10 +56,17 @@ def folds_temporales(fechas, margen_dias=MARGEN_DIAS):
         folds.append({
             "fold": str(trimestre).replace("Q", "-T"),
             "fin_train": corte, "inicio_val": inicio, "fin_val": fin,
-            "train": np.flatnonzero((f < corte).to_numpy()),
-            "val": np.flatnonzero(((f >= inicio) & (f < fin)).to_numpy()),
+            "train": np.flatnonzero((f < corte).to_numpy() & usar),
+            "val": np.flatnonzero(((f >= inicio) & (f < fin)).to_numpy() & usar),
         })
     return folds
+
+
+def sin_calentamiento(datos):
+    """Saca los préstamos del período de calentamiento (solo historia): usar antes de entrenar cualquier modelo."""
+    if "en_calentamiento" in datos:
+        datos = datos[~datos["en_calentamiento"].astype(bool)]
+    return datos.reset_index(drop=True)
 
 
 def tabla_folds(datos, folds):
@@ -211,9 +220,12 @@ def preprocesador(conjunto, tipo_modelo, ref=None):
 def evaluar_modelo(modelo, conjunto, datos, tipo_modelo=None, folds=None, ref=None):
     """CV temporal (6 folds trimestrales). datos: features de la partición train, con fundraisingDate
     y en_riesgo. Devuelve dict con métricas por fold (DataFrame), media, desvío y predicciones
-    out-of-fold (Series con NaN fuera de los trimestres de validación)."""
+    out-of-fold (Series con NaN fuera de los trimestres de validación). Los préstamos en_calentamiento
+    se descartan antes de armar los folds."""
     tipo_modelo = tipo_modelo or tipo_de_modelo(modelo)
-    datos = datos.reset_index(drop=True)
+    if folds is not None and "en_calentamiento" in datos and datos["en_calentamiento"].any():
+        raise ValueError("Con folds explícitos, pasar datos ya filtrados con sin_calentamiento()")
+    datos = sin_calentamiento(datos)
     folds = folds or folds_temporales(datos["fundraisingDate"])
     t = tipos_por_columna(conjunto, ref)
     X = datos[t["numerica"] + t["categorica"] + t["booleana"]]
