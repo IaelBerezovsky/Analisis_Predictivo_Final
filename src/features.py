@@ -49,6 +49,7 @@ COLUMNAS_REDUCIDO = {
     "log_monto": "numerica",
     "socio_pct_riesgo_90d_suav": "numerica",
     "socio_n_90d": "numerica",
+    "socio_riesgo_relativo": "numerica",
     "monto_relativo_socio": "numerica",
     "dias_desembolso_previo": "numerica",
     "riesgo_rezagado_21a28d": "numerica",
@@ -88,6 +89,8 @@ DESCRIPCIONES = {
     "socio_pct_riesgo_90d_suav": ("% en riesgo (0-1) de los préstamos del socio publicados entre 111 y 21 días antes, "
                                   "suavizado con peso 20 hacia la tasa del país", "tasa del país (sin historia del socio)"),
     "socio_n_90d": ("préstamos del socio con resultado conocido en esa ventana", "0 = sin historia"),
+    "socio_riesgo_relativo": ("% en riesgo del socio en la misma ventana (suavizado con peso 20 hacia la tasa global) "
+                              "dividido por la tasa global de la plataforma en la ventana", "1 = igual que el promedio (sin historia del socio)"),
     "monto_relativo_socio": ("log10(monto / mediana de montos del socio en los 365 días previos)", "0 = monto típico (sin historia)"),
     "dias_desembolso_previo": ("días entre el desembolso y la publicación, si el desembolso fue antes", "0 si el desembolso es posterior o no hay fecha"),
     "riesgo_rezagado_21a28d": ("% en riesgo (0-1) de los préstamos publicados entre 21 y 28 días antes (toda la plataforma)",
@@ -183,7 +186,9 @@ def historial_socio_pais(base, ref):
     socio = base["partnerId"].astype("Int64").fillna(SOCIO_DIRECTO).astype("int64")
     s_n, s_k = _historial(t, y, socio)
     socio_suav = (s_k + PESO_SUAVIZADO * pais_suav) / (s_n + PESO_SUAVIZADO)
-    out = pd.DataFrame({"socio_pct_riesgo_90d_suav": socio_suav, "socio_n_90d": s_n,
+    # relativo a la plataforma: suavizado hacia la tasa global, dividido por la tasa global (sin historia = 1)
+    socio_rel = (s_k + PESO_SUAVIZADO * tasa_global) / (s_n + PESO_SUAVIZADO) / tasa_global
+    out = pd.DataFrame({"socio_pct_riesgo_90d_suav": socio_suav, "socio_n_90d": s_n, "socio_riesgo_relativo": socio_rel,
                         "pais_pct_riesgo_90d_suav": pais_suav, "pais_n_90d": p_n}, index=base.index)
     return out, pd.Series(tasa_global, index=base.index), pd.Series(g_n == 0, index=base.index)
 
@@ -279,7 +284,7 @@ def construir_variables(base, ref):
         "en_calentamiento": en_calentamiento(base["fundraisingDate"]),
         "en_riesgo": base["en_riesgo"],
         "log_monto": np.log10(base["loanAmount"]),
-        **hist[["socio_pct_riesgo_90d_suav", "socio_n_90d"]],
+        **hist[["socio_pct_riesgo_90d_suav", "socio_n_90d", "socio_riesgo_relativo"]],
         "monto_relativo_socio": monto_rel,
         "dias_desembolso_previo": base["dias_desembolso_previo"].fillna(0.0),
         **estado,
