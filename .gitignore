@@ -12,3 +12,5 @@ models/*.pkl
 .atl/
 predicciones/*
 !predicciones/.gitkeep
+models/*.db
+models/*.lock

@@ -1,0 +1,27 @@
+{
+ "fijos": {
+  "n_estimators": 2000,
+  "subsample_freq": 1,
+  "n_jobs": -1,
+  "random_state": 0,
+  "verbose": -1
+ },
+ "optimizados": {
+  "learning_rate": 0.013952615785465547,
+  "num_leaves": 46,
+  "min_child_samples": 22,
+  "colsample_bytree": 0.42789815452290203,
+  "subsample": 0.5970352357465817,
+  "reg_lambda": 0.007007287382718315,
+  "reg_alpha": 0.0011127454718693913,
+  "cat_smooth": 6.409530250648954,
+  "min_data_per_group": 12
+ },
+ "auc_media_cv": 0.9318566646797971,
+ "prueba": 80,
+ "conjunto": "reducido",
+ "parada_temprana": {
+  "semanas": 6,
+  "rondas": 100
+ }
+}
