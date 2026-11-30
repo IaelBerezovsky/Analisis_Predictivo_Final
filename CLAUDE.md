@@ -131,9 +131,10 @@
   - Borde: learning_rate 0,011 queda en el borde inferior (0,01) y en 4 de 6 folds se usan 1.918-1.998 de los 2.000 árboles: el tope de n_estimators limita. Los otros cuatro ya no quedan en el borde.
   - Simplificación: sin idioma, desembolso ni falta_geo la AUC baja 0,0011 (0/6 folds, DeLong p ≈ 3e-88) → las 4 variables se mantienen (en la logística no aportaban; LightGBM sí las usa). E3_LGBM_optimizado_simple queda registrado como experimento.
   - Calibración: no ajusta el nivel en 2025 (2025-T1 predice 25% contra 13% real; 2025-T2 18% contra 10%).
+  - Prueba extra (notebooks/08 sección 4, E3_LGBM_lr0005): mismos parámetros con learning_rate 0,005 y n_estimators 5.000, misma parada temprana → AUC 0,9206 (−0,0114, 0/6 folds, DeLong −0,034; 4,0 min contra 5,6) → no se adopta. Artefacto: en 2024-T1/T2 usa 3.146/4.208 árboles y empata (−0,0003), pero en los otros 4 folds la parada corta en 22 árboles (100 rondas de paciencia sin mejora de AUC al principio con un paso tan chico; log loss 0,44-0,58).
 - Modelo elegido hasta ahora: LightGBM REDUCIDO (78 variables) con models/parametros_lgbm_08.json.
+- Posible mejora (no hecha): learning_rate < 0,01 con más árboles, pero con paciencia escalada (p. ej. 500 rondas) o parada por log loss; con 100 rondas la comparación no es justa.
 
 ## Próximos pasos
-1. Decidir si se extiende learning_rate por debajo de 0,01 / n_estimators por encima de 2.000 (quedó en el borde y el tope de árboles limita).
-2. Etapa 4: ensamble, K-means + PCA sobre socios, ARIMA y texto.
-3. Modelo final: recalibración (el nivel no ajusta en 2025), SHAP y evaluación en test.
+1. Etapa 4: ensamble, K-means + PCA sobre socios, ARIMA y texto.
+2. Modelo final: recalibración (el nivel no ajusta en 2025), SHAP y evaluación en test.
