@@ -58,7 +58,7 @@
 - notebooks/04_evaluacion.ipynb: métrica, tabla y línea de tiempo de los folds, chequeo del pipeline con un modelo trivial (~5 min).
 - notebooks/05_baseline.ipynb: chequeo de recaudando en mar-2023, baselines B1-B3 y trivial, gráficos, coeficientes, traducción a negocio.
 - notebooks/06_modelos_etapa1.ipynb: variable relativa del socio, modelos de la etapa 1 con REDUCIDO, comparación contra B2, selección ARD vs L1. Caché de resultados en data/processed/cache_etapa1/ (fuera de git; sin caché ~1 h, la L1 es lo más lento). Ejecutar con timeout de celda alto (ejecutar_nb con 10800 s). Al final: f) contribución por grupo de variables (logística L2) y g) calibración por fold de B2, B3 y L2.
-- notebooks/07_modelos_etapa2.ipynb: árboles (RF, ET, XGBoost, LightGBM; CatBoost apagado con CORRER_CATBOOST) con REDUCIDO y COMPLETO, comparación contra la logística L2, calibración, importancia. Caché en data/processed/cache_etapa2/ (~35 min sin caché).
+- notebooks/07_modelos_etapa2.ipynb: árboles (RF, ET, XGBoost, LightGBM con REDUCIDO y COMPLETO; CatBoost solo REDUCIDO, CORRER_CATBOOST_COMPLETO = False), comparación contra la logística L2, calibración, importancia. Caché en data/processed/cache_etapa2/ (~75 min sin caché, 38 de CatBoost).
 - notebooks/: EDA y modelos. data/raw, data/processed (fuera de git). models/ (los .pkl fuera de git). presentacion/.
 - registro_modelos.csv: una fila por experimento de CV (nombre, conjunto, AUC por fold, media y desvío, recall top 10% y 20%, fecha, notas). Las métricas de test se agregan al final.
 
@@ -120,9 +120,8 @@
 - Análisis por grupos (notebooks/06 f): sacar el monto cuesta 0,058 de AUC; condiciones del préstamo 0,010, socio 0,008, sector 0,006, tags/themes/estado de la plataforma ~0,003 cada uno, prestatario 0,003; idioma, desembolso y falta_geo ~0 en los dos sentidos (candidatos a salir). El estado de la plataforma solo aporta en 2025 (−0,018 al sacarlo en 2025-T2); el socio aporta en 2024-T1 y resta en 2025-T2.
 - Calibración: ningún modelo ajusta el nivel en 2025 (2025-T1 real 13%, predicen 27-30%; 2025-T2 real 10%, B2 30%, B3 20%, L2 17%). Para usar probabilidades en un régimen nuevo hace falta recalibrar.
 - Etapa 2 hecha (notebooks/07; AUC media ± desvío; recall top 20%; log loss): XGBoost COMPLETO 0,9307 ± 0,0161 (64,5%; 0,293), XGBoost REDUCIDO 0,9305 (64,2%; 0,291), LightGBM COMPLETO 0,9299, LightGBM REDUCIDO 0,9294 (64,1%; 0,289; 0,7 min los 6 folds), RF REDUCIDO 0,9197, RF COMPLETO 0,9184, ET COMPLETO 0,8988, ET REDUCIDO 0,8900. Mejoran de verdad sobre la logística L2: XGBoost, LightGBM y RF (los dos conjuntos); ET no. La ventaja se achica en 2025-T2 (XGBoost +0,008; RF −0,005). COMPLETO ≈ REDUCIDO en los boostings. Importancia (XGBoost): log_monto 35%, lenderRepaymentTerm 13%, log_monto_por_prestatario 8%.
-- CatBoost pendiente: ~25 min por configuración (340 s en el fold más grande), más que el límite de ~15 min; espera confirmación.
+- CatBoost REDUCIDO (38 min los 6 folds, hasta 1.673 árboles): AUC 0,9298 ± 0,0183 (64,0%; log loss 0,294), mejora de verdad sobre la L2 (6/6, +0,029), pero empata con LightGBM REDUCIDO (gana 4/6, +0,0004; DeLong total −0,0005) y XGBoost REDUCIDO (3/6, −0,0007); peor nivel en 2025-T2 (20,6% vs 10,2% real). COMPLETO no se corrió: no mejoró en ningún otro modelo. Queda afuera de la etapa 3.
 
 ## Próximos pasos
-1. Decidir si se corre CatBoost (~50 min las dos configuraciones).
-2. Etapa 3: optimizar LightGBM y XGBoost con REDUCIDO (referencia: la logística L2; mirar 2025 y la calibración).
-3. Etapa 4: K-means + PCA sobre socios y ARIMA.
+1. Etapa 3: optimizar LightGBM y XGBoost con REDUCIDO (referencia: la logística L2; mirar 2025 y la calibración).
+2. Etapa 4: K-means + PCA sobre socios y ARIMA.
