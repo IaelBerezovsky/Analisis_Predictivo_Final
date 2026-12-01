@@ -60,6 +60,8 @@
 - notebooks/06_modelos_etapa1.ipynb: variable relativa del socio, modelos de la etapa 1 con REDUCIDO, comparación contra B2, selección ARD vs L1. Caché de resultados en data/processed/cache_etapa1/ (fuera de git; sin caché ~1 h, la L1 es lo más lento). Ejecutar con timeout de celda alto (ejecutar_nb con 10800 s). Al final: f) contribución por grupo de variables (logística L2) y g) calibración por fold de B2, B3 y L2.
 - notebooks/07_modelos_etapa2.ipynb: árboles (RF, ET, XGBoost, LightGBM con REDUCIDO y COMPLETO; CatBoost solo REDUCIDO, CORRER_CATBOOST_COMPLETO = False), comparación contra la logística L2, calibración, importancia. Caché en data/processed/cache_etapa2/ (~75 min sin caché, 38 de CatBoost).
 - notebooks/08_optimizacion.ipynb: Optuna sobre LightGBM REDUCIDO (models/optuna_lgbm.db, fuera de git; reanudable), bordes, fANOVA, comparación contra la etapa 2, simplificación. Toma un bloqueo models/optuna_lgbm.lock (no correr dos veces a la vez). Caché en data/processed/cache_etapa3/ (~2,3 h sin caché; con el estudio completo, segundos).
+- notebooks/09_arima.ipynb: series semanales (lunes a domingo, UTC), atraso de información, ADF/ACF/PACF, ingenuos, ARIMA, SARIMA, ARIMAX y de abajo hacia arriba con origen móvil (~2 min, sin caché).
+- notebooks/10_ensamble.ipynb: promedios de las predicciones out-of-fold guardadas (LightGBM optimizado, XGBoost REDUCIDO, logística L2), correlaciones y comparación contra el LightGBM; registra E4_ENS_* (segundos).
 - notebooks/: EDA y modelos. data/raw, data/processed (fuera de git). models/ (los .pkl fuera de git). presentacion/.
 - registro_modelos.csv: una fila por experimento de CV (nombre, conjunto, AUC por fold, media y desvío, recall top 10% y 20%, fecha, notas). Las métricas de test se agregan al final.
 
@@ -132,9 +134,20 @@
   - Simplificación: sin idioma, desembolso ni falta_geo la AUC baja 0,0011 (0/6 folds, DeLong p ≈ 3e-88) → las 4 variables se mantienen (en la logística no aportaban; LightGBM sí las usa). E3_LGBM_optimizado_simple queda registrado como experimento.
   - Calibración: no ajusta el nivel en 2025 (2025-T1 predice 25% contra 13% real; 2025-T2 18% contra 10%).
   - Prueba extra (notebooks/08 sección 4, E3_LGBM_lr0005): mismos parámetros con learning_rate 0,005 y n_estimators 5.000, misma parada temprana → AUC 0,9206 (−0,0114, 0/6 folds, DeLong −0,034; 4,0 min contra 5,6) → no se adopta. Artefacto: en 2024-T1/T2 usa 3.146/4.208 árboles y empata (−0,0003), pero en los otros 4 folds la parada corta en 22 árboles (100 rondas de paciencia sin mejora de AUC al principio con un paso tan chico; log loss 0,44-0,58).
-- Modelo elegido hasta ahora: LightGBM REDUCIDO (78 variables) con models/parametros_lgbm_08.json.
+- Modelo elegido después de la etapa 3: LightGBM REDUCIDO (78 variables) con models/parametros_lgbm_08.json (los ensambles no lo mejoran; ver más abajo).
 - Posible mejora (no hecha): learning_rate < 0,01 con más árboles, pero con paciencia escalada (p. ej. 500 rondas) o parada por log loss; con 100 rondas la comparación no es justa.
 
+- Etapa 4, ARIMA hecho (notebooks/09; pregunta: CUÁNTOS en riesgo se vienen, para planificar recursos). Solo train sin calentamiento: 121 semanas (6/3/2023 a 23/6/2025; se descartan las semanas incompletas del 27/2/2023 y del 30/6/2025).
+  - Atraso: en T (lunes 0:00) la última semana conocida es la que empezó en T − 28 días (t − 4). Se pronostican t − 3 a t − 1 (h 1-3, ya publicadas: cantidad real de publicados) y t a t + 2 (h 4-6, futuras: promedio de los publicados de t − 4 a t − 1). Cantidad = % × publicados.
+  - Serie: no estacionaria en nivel (ADF p 0,76), sí en diferencia → d = 1. Ciclo mensual (ACF de la diferencia +0,4-0,5 en los rezagos 4, 9, 13, 17, 22, 26): los publicados del 15 al 21 están 20% en riesgo contra 35% del 1 al 7, y es el tramo con más volumen. Sin evidencia de ciclo anual.
+  - Origen móvil: 73 orígenes (22/1/2024 a 9/6/2025), semanas objetivo del 1/1/2024 al 29/6/2025; orden por AIC (p, q 0-2; d por ADF) re-elegido una vez por trimestre con lo conocido.
+  - MAE del % (pp): ARIMAX calendario (cos/sin de la posición del día en el mes) 5,4; + recaudando con rezago 3: 5,7; ARIMA 5,8; SARIMA período 4: 6,1; de abajo hacia arriba (suma de probabilidades OOF del LightGBM optimizado) 7,0; ingenuo promedio de 4: 7,1; ingenuo última semana: 7,8. ARIMA le gana a los ingenuos en los 6 horizontes.
+  - Cantidad (887 en riesgo por semana en promedio): ARIMAX calendario 150-190 de error en h 1-3, ~380 en h 4-6. En h 4-6 domina el error del volumen (el promedio de 4 semanas erra 1.094 publicados por semana, 29%; con el volumen real el error bajaría a 220). Posible mejora: pronosticar también el volumen con calendario.
+  - Ningún modelo anticipa la caída de feb-jun 2025: todos sobreestiman (sesgo +2 a +13 pp). ARIMA (9,0) y el ingenuo de la última semana (9,3) se adaptan más rápido.
+  - De abajo hacia arriba: el mejor en régimen normal para las semanas ya publicadas (h 1-3: 3,4 pp, 121 préstamos de error), el peor en feb-jun 2025 (13,3 pp, sesgo +12,6) por la calibración. Posible mejora: recalibrarlo con las últimas semanas conocidas.
+- Etapa 4, ensamble hecho (notebooks/10; promedios de las predicciones OOF guardadas, sin stacking ni reentrenar): ninguno mejora de verdad sobre el LightGBM optimizado (0,9320). LGBM + XGBoost 0,7/0,3 y 0,8/0,2: 0,9322 (+0,0001, 4/6, DeLong no favorable); Spearman entre ambos 0,991. Con la logística (Spearman 0,89) se pierde en 5 de 6 folds (de −0,0011 a −0,0064), salvo 2025-T2 (+0,002-0,003). Registrados como E4_ENS_*.
+- Modelo final: LightGBM optimizado solo.
+
 ## Próximos pasos
-1. Etapa 4: ensamble, K-means + PCA sobre socios, ARIMA y texto.
+1. Etapa 4, segunda parte: K-means + PCA sobre socios; después, el experimento de texto.
 2. Modelo final: recalibración (el nivel no ajusta en 2025), SHAP y evaluación en test.
