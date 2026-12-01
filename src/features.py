@@ -82,6 +82,12 @@ COLUMNAS_COMPLETO = {
     "region": "categorica",
     "activity": "categorica",
 }
+# Candidatas (etapa 4): están en features.parquet, pero no en REDUCIDO ni en COMPLETO hasta que pasen el
+# criterio de selección. Se evalúan con el conjunto "reducido_candidatas" (REDUCIDO + candidatas).
+CANDIDATAS = {
+    "dia_del_mes": "numerica",
+    "semana_del_mes": "numerica",
+}
 
 # (descripción, valor de reemplazo cuando no hay dato)
 DESCRIPCIONES = {
@@ -122,6 +128,8 @@ DESCRIPCIONES = {
     "pais": ("país (ISO)", ""),
     "region": ("región del mundo", ""),
     "activity": ("actividad (más específica que el sector)", ""),
+    "dia_del_mes": ("día del mes de publicación (1-31, fundraisingDate en UTC); candidata", ""),
+    "semana_del_mes": ("semana del mes de publicación (1: días 1-7, 2: 8-14, 3: 15-21, 4: 22-28, 5: 29-31); candidata", ""),
 }
 
 
@@ -152,8 +160,9 @@ def guardar_referencia(ref, ruta=PROCESADO / "referencia_features.json"):
 
 
 def columnas(conjunto, ref):
-    """{columna: tipo} del conjunto ("reducido" o "completo"), con los tags y themes de train."""
-    base = {"reducido": COLUMNAS_REDUCIDO, "completo": COLUMNAS_COMPLETO}[conjunto]
+    """{columna: tipo} del conjunto ("reducido", "completo" o "reducido_candidatas"), con los tags y themes de train."""
+    base = {"reducido": COLUMNAS_REDUCIDO, "completo": COLUMNAS_COMPLETO,
+            "reducido_candidatas": {**COLUMNAS_REDUCIDO, **CANDIDATAS}}[conjunto]
     return {**base, **{c: "booleana" for c in ref["etiquetas"]}}
 
 
@@ -272,9 +281,10 @@ def estado_plataforma(base, tasa_global):
 
 def construir_variables(base, ref):
     """Todas las variables para todos los préstamos de base. Devuelve (variables, reemplazos):
-    variables tiene id, fundraisingDate, particion, en_calentamiento, en_riesgo y las columnas de COLUMNAS_COMPLETO
-    más los tags y themes de ref; reemplazos marca qué préstamos usan cada valor de reemplazo."""
+    variables tiene id, fundraisingDate, particion, en_calentamiento, en_riesgo, las columnas de COLUMNAS_COMPLETO
+    y CANDIDATAS, y los tags y themes de ref; reemplazos marca qué préstamos usan cada valor de reemplazo."""
     hist, tasa_global, global_sin = historial_socio_pais(base, ref)
+    dia = base["fundraisingDate"].dt.tz_convert("UTC").dt.day
     estado, estado_sin = estado_plataforma(base, tasa_global)
     monto_rel, monto_sin = monto_relativo_socio(base)
     v = pd.DataFrame({
@@ -302,6 +312,8 @@ def construir_variables(base, ref):
         "lat": base["lat"],
         "lon": base["lon"],
         **{c: base[c].astype(str) for c in ["moneda", "pais", "region", "activity"]},
+        "dia_del_mes": dia.astype(float),
+        "semana_del_mes": ((dia - 1) // 7 + 1).astype(float),
         **{c: base[c].astype(bool) for c in ref["etiquetas"]},
     }, index=base.index)
     reemplazos = pd.DataFrame({
