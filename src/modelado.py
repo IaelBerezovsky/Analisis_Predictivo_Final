@@ -286,7 +286,7 @@ class OrdinalPorTasa(BaseEstimator, TransformerMixin):
 
 
 def preprocesador(conjunto, tipo_modelo, ref=None, columnas=None):
-    """ColumnTransformer para el conjunto ("reducido", "completo", "reducido_candidatas" o "reducido_grupo"), opcionalmente solo con `columnas`.
+    """ColumnTransformer para el conjunto ("reducido", "completo", "reducido_candidatas", "reducido_grupo" o "reducido_texto"), opcionalmente solo con `columnas`.
     Se ajusta siempre dentro del fold.
 
     - "otro" (logística, LDA, QDA, NB, kNN, SVM): categorías raras (< 30 en el train del fold) y no vistas

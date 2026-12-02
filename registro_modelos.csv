@@ -49,3 +49,4 @@ E4_LGBM_dia_del_mes,reducido_candidatas,0.944,0.9468,0.9359,0.9436,0.9151,0.9095
 E4_LGBM_semana_del_mes,reducido_candidatas,0.9438,0.9466,0.9353,0.9438,0.9158,0.9082,0.9323,0.0163,0.3698,0.6438,2026-12-01 17:23,LightGBM optimizado (parametros_lgbm_08.json) + semana_del_mes
 E4_LGBM_grupo_cadena,reducido_grupo,0.9459,0.9468,0.9353,0.9434,0.9249,0.9027,0.9332,0.017,0.3721,0.6468,2026-12-01 21:07,LightGBM optimizado + grupo_pct_riesgo_90d_suav (K-means k=4 por fold); socio suavizado hacia el grupo
 E4_LGBM_grupo_variable,reducido_grupo,0.946,0.9472,0.9354,0.9433,0.9248,0.9044,0.9335,0.0165,0.3726,0.6479,2026-12-01 21:07,LightGBM optimizado + grupo_pct_riesgo_90d_suav (K-means k=4 por fold); socio como antes
+E4_LGBM_texto,reducido_texto,0.9438,0.9464,0.9355,0.9451,0.9134,0.909,0.9322,0.0167,0.3697,0.644,2026-12-01 21:33,"LightGBM optimizado + texto_puntaje (TF-IDF + logística L2, encadenado por trimestre)"

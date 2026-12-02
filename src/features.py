@@ -93,6 +93,11 @@ CANDIDATAS = {
 POR_FOLD = {
     "grupo_pct_riesgo_90d_suav": "numerica",
 }
+# Puntaje del submodelo de texto (src/texto.py, encadenado por trimestre): no está en features.parquet.
+# Se evalúa con el conjunto "reducido_texto" (REDUCIDO + texto_puntaje).
+TEXTO = {
+    "texto_puntaje": "numerica",
+}
 
 # (descripción, valor de reemplazo cuando no hay dato)
 DESCRIPCIONES = {
@@ -138,6 +143,9 @@ DESCRIPCIONES = {
     "grupo_pct_riesgo_90d_suav": ("% en riesgo de los préstamos del grupo de socios (K-means, src/socios.py) publicados entre "
                                   "111 y 21 días antes, suavizado con peso 20 hacia la tasa del país; candidata, por fold",
                                   "tasa del país (sin historia del grupo)"),
+    "texto_puntaje": ("probabilidad de la logística sobre TF-IDF de description + use (src/texto.py), entrenada con "
+                      "préstamos publicados antes del inicio del trimestre menos 35 días; candidata",
+                      "NaN en marzo-junio de 2023 (sin modelo de texto)"),
 }
 
 
@@ -168,11 +176,12 @@ def guardar_referencia(ref, ruta=PROCESADO / "referencia_features.json"):
 
 
 def columnas(conjunto, ref):
-    """{columna: tipo} del conjunto ("reducido", "completo", "reducido_candidatas" o "reducido_grupo"), con los
-    tags y themes de train."""
+    """{columna: tipo} del conjunto ("reducido", "completo", "reducido_candidatas", "reducido_grupo" o
+    "reducido_texto"), con los tags y themes de train."""
     base = {"reducido": COLUMNAS_REDUCIDO, "completo": COLUMNAS_COMPLETO,
             "reducido_candidatas": {**COLUMNAS_REDUCIDO, **CANDIDATAS},
-            "reducido_grupo": {**COLUMNAS_REDUCIDO, **POR_FOLD}}[conjunto]
+            "reducido_grupo": {**COLUMNAS_REDUCIDO, **POR_FOLD},
+            "reducido_texto": {**COLUMNAS_REDUCIDO, **TEXTO}}[conjunto]
     return {**base, **{c: "booleana" for c in ref["etiquetas"]}}
 
 
