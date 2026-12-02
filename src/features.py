@@ -88,6 +88,11 @@ CANDIDATAS = {
     "dia_del_mes": "numerica",
     "semana_del_mes": "numerica",
 }
+# Variables que dependen del fold (se calculan en src/socios.py con los grupos ajustados en cada fold): no están
+# en features.parquet. Se evalúan con el conjunto "reducido_grupo" (REDUCIDO + estas).
+POR_FOLD = {
+    "grupo_pct_riesgo_90d_suav": "numerica",
+}
 
 # (descripción, valor de reemplazo cuando no hay dato)
 DESCRIPCIONES = {
@@ -130,6 +135,9 @@ DESCRIPCIONES = {
     "activity": ("actividad (más específica que el sector)", ""),
     "dia_del_mes": ("día del mes de publicación (1-31, fundraisingDate en UTC); candidata", ""),
     "semana_del_mes": ("semana del mes de publicación (1: días 1-7, 2: 8-14, 3: 15-21, 4: 22-28, 5: 29-31); candidata", ""),
+    "grupo_pct_riesgo_90d_suav": ("% en riesgo de los préstamos del grupo de socios (K-means, src/socios.py) publicados entre "
+                                  "111 y 21 días antes, suavizado con peso 20 hacia la tasa del país; candidata, por fold",
+                                  "tasa del país (sin historia del grupo)"),
 }
 
 
@@ -160,9 +168,11 @@ def guardar_referencia(ref, ruta=PROCESADO / "referencia_features.json"):
 
 
 def columnas(conjunto, ref):
-    """{columna: tipo} del conjunto ("reducido", "completo" o "reducido_candidatas"), con los tags y themes de train."""
+    """{columna: tipo} del conjunto ("reducido", "completo", "reducido_candidatas" o "reducido_grupo"), con los
+    tags y themes de train."""
     base = {"reducido": COLUMNAS_REDUCIDO, "completo": COLUMNAS_COMPLETO,
-            "reducido_candidatas": {**COLUMNAS_REDUCIDO, **CANDIDATAS}}[conjunto]
+            "reducido_candidatas": {**COLUMNAS_REDUCIDO, **CANDIDATAS},
+            "reducido_grupo": {**COLUMNAS_REDUCIDO, **POR_FOLD}}[conjunto]
     return {**base, **{c: "booleana" for c in ref["etiquetas"]}}
 
 
