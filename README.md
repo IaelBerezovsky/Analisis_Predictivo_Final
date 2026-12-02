@@ -7,20 +7,23 @@ Trabajo final de Análisis Predictivo.
 - `en_riesgo = 1`: no se financió dentro de los 21 días desde la publicación, o expiró sin financiarse.
 - `en_riesgo = 0`: se financió completo en 21 días o menos.
 
-Solo se usan variables conocidas al publicar (monto, plazo, sector, país, socio, texto de la descripción, etc.). Los datos son préstamos publicados entre 2023 y 2026, obtenidos de la API GraphQL pública de Kiva. La evaluación es temporal: se entrena con ene-2023 a jun-2025 y se evalúa con jul-2025 a oct-2026.
+Solo se usan variables conocidas al publicar (monto, plazo, sector, país, historial del socio, estado de la plataforma, etc.). Los datos son préstamos publicados entre 2023 y 2026, obtenidos de la API GraphQL pública de Kiva. La evaluación es temporal: se entrena con ene-2023 a jun-2025 y se evalúa con jul-2025 a oct-2026.
 
 ## Estructura
 
 ```
 src/
-  descarga_kiva.py    descarga de la muestra desde la API
+  descarga_kiva.py    descarga desde la API GraphQL de Kiva
   procesamiento.py    limpieza, target y partición
   features.py         construcción de variables
-  modelado.py         funciones comunes de entrenamiento y evaluación
+  modelado.py         folds temporales, evaluación, métricas y comparación de modelos
+  socios.py           perfil de los socios y grupos (K-means)
+  texto.py            submodelo de texto (TF-IDF + logística)
 notebooks/            EDA y modelos (ejecutados, con salidas)
 data/raw/             datos descargados (no se suben)
-data/processed/       datos procesados (no se suben)
-models/               modelos entrenados (los .pkl no se suben)
+data/processed/       datos procesados y cachés de los notebooks (no se suben)
+models/               parámetros elegidos (.json); los .pkl y las bases de Optuna no se suben
+predicciones/         predicciones out-of-fold de cada experimento (no se suben)
 presentacion/         material de la presentación
 registro_modelos.csv  resultados de cada experimento
 ```
@@ -64,6 +67,36 @@ Ver `python src/descarga_kiva.py --help` para el resto.
 
 ## Orden de ejecución
 
-1. `src/descarga_kiva.py` (`--todos` y `--socios`).
-2. `src/procesamiento.py`.
-3. Notebooks de `notebooks/` en orden numérico (se irán agregando).
+1. `src/descarga_kiva.py --todos` y `src/descarga_kiva.py --socios`.
+2. `src/procesamiento.py`: genera `data/processed/prestamos.parquet` y `textos.parquet`.
+3. Los notebooks, en este orden. Cada uno usa lo que dejaron los anteriores: `03` construye `features.parquet`, y los notebooks de modelos comparan contra las predicciones guardadas en `predicciones/` por los anteriores.
+
+| Notebook | Contenido | Tiempo aprox. sin caché |
+|---|---|---|
+| `00_diagnostico_2025` | diagnóstico del régimen de feb-jun 2025, `disbursalDate` y `minNoteSize` | se ejecutó con una versión anterior del dataset; no se re-ejecuta |
+| `01_datos` | descripción del dataset | < 1 min |
+| `02_eda` | análisis exploratorio (solo train) | 10 min |
+| `03_preparacion` | variables (`features.parquet`) y test de no-leakage | 10 min |
+| `04_evaluacion` | esquema de validación temporal (6 folds) | < 1 min |
+| `05_baseline` | modelos de referencia | < 1 min |
+| `06_modelos_etapa1` | logística, LDA, QDA, árbol, kNN, Naive Bayes, ARD | 1 h |
+| `07_modelos_etapa2` | Random Forest, Extra Trees, XGBoost, LightGBM, CatBoost | 75 min |
+| `08_optimizacion` | Optuna sobre LightGBM (40 pruebas) | 2,3 h |
+| `09_arima` | pronóstico semanal de la cantidad en riesgo | 2 min |
+| `09b_dia_del_mes` | variable candidata: día del mes | 22 min |
+| `10_ensamble` | promedios de predicciones | segundos |
+| `11_socios_kmeans` | PCA y K-means sobre los socios | 25 min |
+| `12_texto` | submodelo de texto | 10 min |
+
+Para ejecutar un notebook y guardar sus salidas sin abrir Jupyter (desde la carpeta del proyecto, con el entorno activado):
+
+```bash
+python -c "import nbformat, sys; from nbclient import NotebookClient; p = sys.argv[1]; nb = nbformat.read(p, 4); NotebookClient(nb, timeout=10800, kernel_name='python3', resources={'metadata': {'path': 'notebooks'}}).execute(); nbformat.write(nb, p)" notebooks/03_preparacion.ipynb
+```
+
+Los notebooks largos guardan cachés en `data/processed/cache_etapa*/`: si se vuelven a ejecutar, reutilizan los resultados ya calculados. Para recalcular desde cero, borrar esas carpetas, `predicciones/` y `models/optuna_lgbm.db`.
+
+Notas:
+- `requests` usa `truststore` (certificados del sistema operativo), para funcionar detrás de antivirus o proxies que interceptan TLS.
+- Se usa `fastparquet` como motor de parquet; no instalar `pyarrow`.
+- `CLAUDE.md` resume el estado del proyecto, las decisiones y los resultados de cada etapa.

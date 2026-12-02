@@ -14,3 +14,7 @@ predicciones/*
 !predicciones/.gitkeep
 models/*.db
 models/*.lock
+
+# Optuna, caches y archivos temporales
+*.db
+*.lock
