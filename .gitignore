@@ -18,3 +18,4 @@ models/*.lock
 # Optuna, caches y archivos temporales
 *.db
 *.lock
+odd/

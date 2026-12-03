@@ -527,3 +527,15 @@ def registrar_modelo(nombre, conjunto, resultado, notas="", ruta=REGISTRO, reemp
             w.writeheader()
         w.writerow(fila)
     return fila
+
+
+def registrar_test(nombre, conjunto, y, p, notas, ruta=REGISTRO):
+    """Registra una evaluación en test: AUC en auc_media, sin AUC por fold; el nombre lleva el prefijo TEST_."""
+    if not nombre.startswith("TEST_"):
+        raise ValueError("Las filas de test llevan el prefijo TEST_")
+    m = metricas(y, p)
+    previo = pd.read_csv(ruta, dtype=str, keep_default_na=False)
+    fila = {c: "" for c in COLUMNAS_REGISTRO}
+    fila.update(nombre=nombre, conjunto=conjunto, auc_media=str(round(m["auc"], 4)), recall_top10=str(round(m["recall_top10"], 4)),
+                recall_top20=str(round(m["recall_top20"], 4)), fecha=datetime.now().strftime("%Y-%m-%d %H:%M"), notas="TEST: " + notas)
+    pd.concat([previo[previo["nombre"] != nombre], pd.DataFrame([fila])]).to_csv(ruta, index=False, lineterminator="\n")

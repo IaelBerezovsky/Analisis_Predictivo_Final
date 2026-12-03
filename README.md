@@ -19,6 +19,8 @@ src/
   modelado.py         folds temporales, evaluación, métricas y comparación de modelos
   socios.py           perfil de los socios y grupos (K-means)
   texto.py            submodelo de texto (TF-IDF + logística)
+  calibracion.py      recalibración de probabilidades
+  series.py           series semanales y pronóstico ARIMAX
 notebooks/            EDA y modelos (ejecutados, con salidas)
 data/raw/             datos descargados (no se suben)
 data/processed/       datos procesados y cachés de los notebooks (no se suben)
@@ -87,6 +89,7 @@ Ver `python src/descarga_kiva.py --help` para el resto.
 | `10_ensamble` | promedios de predicciones | segundos |
 | `11_socios_kmeans` | PCA y K-means sobre los socios | 25 min |
 | `12_texto` | submodelo de texto | 10 min |
+| `13_modelo_final` | recalibración, importancia por grupos, modelo final y evaluación en test | 70 min |
 
 Para ejecutar un notebook y guardar sus salidas sin abrir Jupyter (desde la carpeta del proyecto, con el entorno activado):
 
@@ -94,7 +97,7 @@ Para ejecutar un notebook y guardar sus salidas sin abrir Jupyter (desde la carp
 python -c "import nbformat, sys; from nbclient import NotebookClient; p = sys.argv[1]; nb = nbformat.read(p, 4); NotebookClient(nb, timeout=10800, kernel_name='python3', resources={'metadata': {'path': 'notebooks'}}).execute(); nbformat.write(nb, p)" notebooks/03_preparacion.ipynb
 ```
 
-Los notebooks largos guardan cachés en `data/processed/cache_etapa*/`: si se vuelven a ejecutar, reutilizan los resultados ya calculados. Para recalcular desde cero, borrar esas carpetas, `predicciones/` y `models/optuna_lgbm.db`.
+Los notebooks largos guardan cachés en `data/processed/cache_etapa*/` y `data/processed/cache_final/`: si se vuelven a ejecutar, reutilizan los resultados ya calculados. Para recalcular desde cero, borrar esas carpetas, `predicciones/` y `models/optuna_lgbm.db`.
 
 Notas:
 - `requests` usa `truststore` (certificados del sistema operativo), para funcionar detrás de antivirus o proxies que interceptan TLS.

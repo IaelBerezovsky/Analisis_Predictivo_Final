@@ -50,3 +50,8 @@ E4_LGBM_semana_del_mes,reducido_candidatas,0.9438,0.9466,0.9353,0.9438,0.9158,0.
 E4_LGBM_grupo_cadena,reducido_grupo,0.9459,0.9468,0.9353,0.9434,0.9249,0.9027,0.9332,0.017,0.3721,0.6468,2026-12-01 21:07,LightGBM optimizado + grupo_pct_riesgo_90d_suav (K-means k=4 por fold); socio suavizado hacia el grupo
 E4_LGBM_grupo_variable,reducido_grupo,0.946,0.9472,0.9354,0.9433,0.9248,0.9044,0.9335,0.0165,0.3726,0.6479,2026-12-01 21:07,LightGBM optimizado + grupo_pct_riesgo_90d_suav (K-means k=4 por fold); socio como antes
 E4_LGBM_texto,reducido_texto,0.9438,0.9464,0.9355,0.9451,0.9134,0.909,0.9322,0.0167,0.3697,0.644,2026-12-01 21:33,"LightGBM optimizado + texto_puntaje (TF-IDF + logística L2, encadenado por trimestre)"
+TEST_modelo_final,reducido,,,,,,,0.9282,,0.3378,0.6054,2026-12-03 20:28,"TEST: LightGBM optimizado, jul-2025 a oct-2026, entrenado hasta el 26/5/2025; recalibración Platt"
+TEST_B2,log_monto,,,,,,,0.8164,,0.2516,0.4759,2026-12-03 20:28,"TEST: B2 (solo monto), jul-2025 a oct-2026, entrenado hasta el 26/5/2025"
+TEST_logistica_L2,reducido,,,,,,,0.8867,,0.3218,0.5729,2026-12-03 20:28,"TEST: logística L2, jul-2025 a oct-2026, entrenado hasta el 26/5/2025"
+TEST_LGBM_etapa2,reducido,,,,,,,0.9245,,0.3368,0.6008,2026-12-03 20:28,"TEST: LightGBM etapa 2, jul-2025 a oct-2026, entrenado hasta el 26/5/2025"
+TEST_reentrenado_trimestral,reducido,,,,,,,0.9342,,0.3429,0.621,2026-12-03 20:36,TEST: LightGBM optimizado reentrenado al inicio de cada trimestre del test (margen de 35 días)

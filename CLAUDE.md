@@ -66,6 +66,8 @@
 - notebooks/09b_dia_del_mes.ipynb: variable candidata día del mes: patrón por año y dentro de socio y mes, causa (tanda del día 18), LightGBM optimizado con dia_del_mes / semana_del_mes / sin ninguna. Caché en data/processed/cache_etapa4/ (~22 min sin caché).
 - notebooks/10_ensamble.ipynb: promedios de las predicciones out-of-fold guardadas (LightGBM optimizado, XGBoost REDUCIDO, logística L2), correlaciones y comparación contra el LightGBM; registra E4_ENS_* (segundos).
 - notebooks/11_socios_kmeans.ipynb: perfil, PCA, K-means (k 3-10), grupo_pct_riesgo_90d_suav por fold, test de no-leakage (200 préstamos de validación, ~12 min) y LightGBM optimizado con y sin el grupo (total y segmento socio_n_90d = 0). Caché en data/processed/cache_etapa4/ (leak_grupo.parquet, E4_LGBM_grupo_*.pkl; ~25 min sin caché).
+- src/calibracion.py: Platt, Isotonica, desplazar_nivel y desplazar_error (recalibración dinámica semanal, atraso de 4 semanas). src/series.py: serie_semanal, calendario y pronostico_arimax (ARIMAX con calendario del notebook 09, pronóstico de la semana que empieza en cada origen). modelado.registrar_test: filas TEST_* del registro (AUC en auc_media, sin AUC por fold).
+- notebooks/13_modelo_final.ipynb: recalibración, importancia por grupos, modelo final, test, simulación de negocio, equidad y errores. Caché en data/processed/cache_final/ (grupo_*.pkl, CV, ~50 min; test/, predicciones del test: no borrar, el test se evaluó una sola vez). KIVA_ENSAYO=1 corre todo con un test simulado dentro de train (oct-2024 a jun-2025).
 - notebooks/12_texto.ipynb: puntaje de texto encadenado, AUC del submodelo solo, palabras con más peso y concentración por socio, LightGBM optimizado + texto_puntaje. Caché en data/processed/cache_etapa4/ (texto_puntaje.parquet, texto_modelos.pkl, E4_LGBM_texto.pkl; ~10 min sin caché).
 - notebooks/: EDA y modelos. data/raw, data/processed (fuera de git). models/ (los .pkl fuera de git). presentacion/.
 - registro_modelos.csv: una fila por experimento de CV (nombre, conjunto, AUC por fold, media y desvío, recall top 10% y 20%, fecha, notas). Las métricas de test se agregan al final.
@@ -106,6 +108,8 @@
 - dia_del_mes y semana_del_mes (notebooks/09b): descartadas. No cumplen el criterio (DeLong total en contra).
 - Grupos de socios (notebooks/11): grupo_pct_riesgo_90d_suav descartada (ni con la cadena socio → grupo → país ni sola); la cadena sigue socio → país → global.
 - Texto (notebooks/12): texto_puntaje descartado (no mejora de verdad; las palabras identifican al socio y al monto en moneda local; además las descripciones traen el nombre de la prestataria).
+- Modelo final (notebooks/13): sin SHAP (importancia = sacar un grupo de variables a la vez y reentrenar, como en la etapa 1); margen de 35 días también entre train y test (entrena hasta el 26/5/2025); la recalibración se elige solo con la CV; chequeo de equidad rápido. Regla del test: se usa UNA sola vez y nada del modelo (variables, parámetros, recalibración) cambia después de verlo; si algo es sospechoso, frenar y avisar.
+- Árboles del modelo final: cantidad fija = mediana de los árboles elegidos en los 6 folds de la CV (1.922; LightGBM etapa 2: 436), sin parada temprana, entrenando con todo hasta el corte. Causa: las 6 semanas de parada (15/4 al 26/5/2025) caían en el período atípico de 2025 y el modelo cortó en 164 árboles (en la CV, 1.248 a 1.998). Se detectó antes de evaluar el test. Vale también para los reentrenamientos trimestrales.
 - Categorías: LightGBM/CatBoost con manejo nativo; el resto agrupa las categorías con < 30 préstamos en el train del fold (y las no vistas) en "otras" antes del one-hot.
 
 ## Estado actual
@@ -174,5 +178,14 @@
   - Identifica al socio: 42 de los 50 términos con más peso tienen ≥ 50% de sus préstamos en un solo socio; casi todos son montos en moneda local ("php 10", "10 000"), nombres de socios o zonas (vahatra, iloilo, bungoma). eta² del logit entre socios 0,48; AUC dentro de socio 0,69 (log_monto 0,82). Aparecen nombres de prestatarias ("leonila").
   - LightGBM optimizado + texto_puntaje: 0,9322 (+0,0002, 5/6, DeLong 0,0000 p = 0,71) → no mejora de verdad. 7,6% del gain, pero AUC dentro de socio igual (0,9088 → 0,9089). Registrado como E4_LGBM_texto.
 
+- Modelo final hecho y evaluado en test (notebooks/13; models/modelo_final.pkl y .json; test = jul-2025 a oct-2026, 256.473 préstamos, 26,9% en riesgo). **El test ya se usó: no volver a ajustar nada contra él.**
+  - AUC 0,9282 (por trimestre 0,930 / 0,934 / 0,928 / 0,938 / 0,927 / 0,944; media 0,933), CV 0,9320: se sostiene. Top 20%: recall 60,5%, precisión 81%. Comparaciones: LightGBM etapa 2 0,9245, logística L2 0,8867, B2 0,8164 (gana en los 6 trimestres, DeLong p < 0,001).
+  - Recalibración: Platt elegido en la CV (log loss 0,279 contra 0,283 sin recalibrar), pero en test empeora (0,303 → 0,322; real 26,9%, predice 24,2% sin recalibrar y 20,5% con Platt): se ajustó con el período atípico de 2025. No se cambió (regla del test). No afecta el orden.
+  - Importancia (caída de AUC): monto 0,062, condiciones 0,025, sector 0,010, falta_geo 0,006, tags 0,004, themes y prestatario 0,003, socio 0,002, estado de la plataforma e idioma 0,001, desembolso 0,0005. En la logística el socio era 3.º (0,008).
+  - Reentrenar cada trimestre: AUC 0,9342, log loss 0,288 (fijo 0,9282 y 0,303); cada 2 o 3 trimestres, 70-80% de la mejora.
+  - Negocio (test, 989 en riesgo por semana): ARIMAX 968 ayudados, recall 73%, precisión 75% (oráculo 76%); 20% fijo 738, 60% y 81%; suma de probabilidades 752, 62% y 81% (corta por Platt).
+  - Equidad: riesgo subestimado en Norteamérica (34% real, 14% predicho; se ayuda al 20% de sus préstamos en riesgo) y Europa del Este (12%). Género: subestimado parecido (mujeres −6 pp, hombres −8 pp); recall 58% mujeres, 70% hombres.
+  - Errores (AUC): directos 0,725, socios sin historia 0,790, Norteamérica 0,808, Europa del Este 0,828.
+
 ## Próximos pasos
-1. Modelo final: recalibración (el nivel no ajusta en 2025), SHAP y evaluación en test.
+1. Presentación (presentacion/).
