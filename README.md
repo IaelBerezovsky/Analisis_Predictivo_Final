@@ -64,19 +64,35 @@ pip install -r requirements.txt
 
 ## Datos
 
-Los datos no están en el repositorio. Se descargan del Release: [LINK_RELEASE]
+Los datos no están en el repositorio. Los dos primeros archivos se descargan del Release público, [LINK_RELEASE]. El tercero se comparte por Google Drive solo para la corrección, [LINK_DRIVE].
 
 | Archivo | Para qué sirve | Contenido |
 |---|---|---|
 | `kiva_datos_modelo.zip` (33 MB) | correr `train.py` y `predict.py` | `features.parquet` y `referencia_features.json` |
-| `kiva_datos_completos.zip` (456 MB) | reproducir los notebooks sin usar la API | dataset procesado, textos y datos crudos |
+| `kiva_datos_sin_textos.zip` (42 MB) | correr los notebooks, salvo los que usan textos | `prestamos.parquet` y `resumen.json` |
+| `kiva_datos_completos.zip` (456 MB, Drive) | correr los notebooks que usan textos y `src/procesamiento.py` | lo anterior, `textos.parquet` y los datos crudos |
 
-Los dos se descomprimen en la carpeta del proyecto (la que contiene `train.py`): los archivos quedan en `data/processed/` y `data/raw/`.
+**Por qué los textos no son públicos:** las descripciones de los préstamos suelen incluir el nombre de la persona que lo pidió. El proyecto no usa el nombre como variable por equidad y, con el mismo criterio, no vuelve a publicarlo.
+
+Qué necesita cada notebook:
+
+| Notebooks | Archivos |
+|---|---|
+| `04`, `06`, `07`, `08`, `09`, `10`, `13` | `kiva_datos_modelo.zip` |
+| `01`, `03` | `kiva_datos_sin_textos.zip` |
+| `05`, `09b`, `11` | los dos públicos |
+| `02` | `kiva_datos_sin_textos.zip` hasta la sección g; completo, `kiva_datos_completos.zip` |
+| `12` | `kiva_datos_modelo.zip` y `kiva_datos_completos.zip` |
+
+Desde el `06`, los notebooks también usan resultados de los anteriores (ver [Orden de ejecución](#orden-de-ejecución)). El `00` no se vuelve a ejecutar.
+
+Todos se descomprimen en la carpeta del proyecto (la que contiene `train.py`): los archivos quedan en `data/processed/` y `data/raw/`.
 
 SHA-256, para verificar la descarga:
 
 ```
 22fab9ac47c966b977d0ecc7b7e420b4bb4f41c93f53c9508e24592b8870023a  kiva_datos_modelo.zip
+1c7f91aa12e1d53b14ad07d0bb8ea36f283daf68de29405dd5570029a528ecdf  kiva_datos_sin_textos.zip
 8ab0986fa96e88ad8183f48383a33f4beb250dc6366f65bfe822369d80fcf0dc  kiva_datos_completos.zip
 ```
 
@@ -106,7 +122,7 @@ Ver `python src/descarga_kiva.py --help` para el resto.
 
 ## Orden de ejecución
 
-Con `kiva_datos_completos.zip` descomprimido, se empieza en el paso 3.
+Con los archivos de [Datos](#datos) descomprimidos, se empieza en el paso 3.
 
 1. `src/descarga_kiva.py --todos` y `src/descarga_kiva.py --socios`.
 2. `src/procesamiento.py`: genera `data/processed/prestamos.parquet` y `textos.parquet`.
