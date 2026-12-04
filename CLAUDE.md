@@ -17,7 +17,7 @@
 - Se pide con lend.loans(filters: {status: all, loanIds: [...]}, limit: 100): 100 préstamos por petición con todos los campos, incluidos los expirados. Comparado contra la consulta por ID con alias en 3 rangos: los mismos préstamos. Con alias, estos campos cuestan ~58 de complejidad por préstamo (límite 230) → solo 3 por petición.
 - Límites de la API: complejidad ≤ 230 por consulta (no aplica igual a la búsqueda), consultas muy grandes → 403 del firewall, offset de búsqueda ≤ 20.000. ~3 s por petición de 100 con 0,5 s de pausa.
 - ~3% de los IDs no son públicos (la API no los devuelve): nulos, no se pueden recuperar.
-- Los datos no se suben al repo: se regeneran con el script.
+- Los datos no se suben al repo: van en un Release de GitHub (kiva_datos_modelo.zip y kiva_datos_completos.zip, SHA-256 en el README) o se regeneran con el script. Si al descomprimir se pierde el mtime de los bloques, cambian fecha_descarga y los conteos de resumen.json, no la target de train ni de test.
 
 ## Clasificación de campos (LoanPartner / LoanBasic)
 - Conocidos al publicar (candidatos a variables): loanAmount, borrowerCount, gender, sector, activity, geocode (country isoCode/region, city, state, latitude, longitude), description, use, whySpecial, originalLanguage, repaymentInterval, lenderRepaymentTerm, terms (currency, flexibleFundraisingEnabled, lossLiabilityCurrencyExchange, lossLiabilityNonpayment), distributionModel / __typename (socio o directo), partnerId, anonymizationLevel, plannedExpirationDate − fundraisingDate (ventana: 35 días en el 98%), fundraisingDate (día, hora, mes), disbursalDate solo como dias_desembolso_previo y desembolsado_antes (ver Dudosos), previousLoanId, video, image, LoanDirect: trusteeId, yearsInBusiness, ageAtTimeOfLoan.
@@ -192,5 +192,5 @@
   - Errores (AUC): directos 0,725, socios sin historia 0,790, Norteamérica 0,808, Europa del Este 0,828.
 
 ## Próximos pasos
-1. Release de datos en GitHub (features.parquet y referencia_features.json) y su link en el README.
+1. Crear el Release de datos en GitHub desde la web (zips ya armados en Downloads/kiva_release) y reemplazar [LINK_RELEASE] en el README.
 2. Presentación (presentacion/).

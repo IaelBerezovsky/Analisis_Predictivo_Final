@@ -2,14 +2,16 @@
 
 ## Reproducir el modelo final
 
-Con el [entorno](#entorno) instalado y los archivos `features.parquet` y `referencia_features.json` en `data/processed/`:
+Con el [entorno](#entorno) instalado y `kiva_datos_modelo.zip` descomprimido en la carpeta del proyecto (ver [Datos](#datos)):
 
 ```bash
 python train.py     # entrena y guarda el modelo en models/ (~1,5 min)
 python predict.py   # predice el test y guarda predicciones/predicciones_test.csv (~30 s)
 ```
 
-`train.py` replica exactamente el modelo final. `predict.py` también acepta otro archivo con las mismas columnas: `python predict.py archivo.parquet`.
+`train.py` replica exactamente el modelo final. Los resultados son idénticos con las versiones de `requirements.txt`; en otro sistema operativo pueden aparecer diferencias mínimas por el cálculo en paralelo.
+
+`predict.py` también acepta otro archivo con las mismas columnas: `python predict.py archivo.parquet`.
 
 ## El proyecto
 
@@ -62,7 +64,27 @@ pip install -r requirements.txt
 
 ## Datos
 
-Los datos no están en el repositorio. Para regenerarlos:
+Los datos no están en el repositorio. Se descargan del Release: [LINK_RELEASE]
+
+| Archivo | Para qué sirve | Contenido |
+|---|---|---|
+| `kiva_datos_modelo.zip` (33 MB) | correr `train.py` y `predict.py` | `features.parquet` y `referencia_features.json` |
+| `kiva_datos_completos.zip` (456 MB) | reproducir los notebooks sin usar la API | dataset procesado, textos y datos crudos |
+
+Los dos se descomprimen en la carpeta del proyecto (la que contiene `train.py`): los archivos quedan en `data/processed/` y `data/raw/`.
+
+SHA-256, para verificar la descarga:
+
+```
+22fab9ac47c966b977d0ecc7b7e420b4bb4f41c93f53c9508e24592b8870023a  kiva_datos_modelo.zip
+8ab0986fa96e88ad8183f48383a33f4beb250dc6366f65bfe822369d80fcf0dc  kiva_datos_completos.zip
+```
+
+Es una copia de datos públicos de Kiva, descargada el 23 y 24 de noviembre de 2026, para uso académico.
+
+### Alternativa: descargar desde la API
+
+Tarda unas 6,5 horas y puede dar valores distintos, porque los datos de Kiva cambian con el tiempo.
 
 ```bash
 python src/descarga_kiva.py --todos    # todos los préstamos desde 2023 (~775.000 IDs, ~6,5 h, ~205 MB)
@@ -73,7 +95,6 @@ python src/procesamiento.py            # dataset en data/processed (~6 min)
 - La descarga es reanudable: si se corta, al volver a correrla sigue desde el último bloque guardado.
 - Sin `--todos` baja una muestra fija de 25.000 IDs aleatorios por año (semilla 42, ~1 h).
 - `--desde` / `--hasta`: rango de IDs con `--todos` (por defecto, desde el primer préstamo de 2023 hasta el más reciente).
-- Los préstamos que hoy están publicados pueden cambiar de estado, por lo que una descarga posterior puede dar valores distintos para los más recientes.
 
 Opciones útiles:
 
@@ -84,6 +105,8 @@ Opciones útiles:
 Ver `python src/descarga_kiva.py --help` para el resto.
 
 ## Orden de ejecución
+
+Con `kiva_datos_completos.zip` descomprimido, se empieza en el paso 3.
 
 1. `src/descarga_kiva.py --todos` y `src/descarga_kiva.py --socios`.
 2. `src/procesamiento.py`: genera `data/processed/prestamos.parquet` y `textos.parquet`.
