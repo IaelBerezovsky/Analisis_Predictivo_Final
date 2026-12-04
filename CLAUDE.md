@@ -42,6 +42,10 @@
   - Casi vacíos: video, graceMonths, repaymentCount, previousLoanId, campos de LoanDirect (99,7% de los préstamos son de socio).
 
 ## Estructura
+- train.py y predict.py (raíz; entregables b y c): train.py entrena el modelo final desde features.parquet, referencia_features.json y parametros_lgbm_08.json, y guarda models/modelo_final.pkl (solo el LGBMClassifier) y .json (columnas, categorías, parámetros, rango, Platt). predict.py → predicciones/predicciones_test.csv (proba, proba_platt). src/preparacion.py: formato de las columnas, compartido.
+  - Reproducción exacta contra el notebook 13 (diferencia 0,0; AUC 0,9282). No tocar: el orden de las filas (sort_values("fundraisingDate") sobre el archivo completo, antes de filtrar) ni n_jobs=8 + force_row_wise=True. Con otra cantidad de hilos o con deterministic=True el modelo cambia (hasta 0,0027 por préstamo). Verificado con 8 y con 2 núcleos en esta máquina; no en Linux.
+  - Coeficientes de Platt como constantes en train.py (salen de notebooks/13, sección 1). proba_platt no recorta en 0,0001 como el notebook, para conservar el orden (diferencia máxima 0,0001).
+  - El notebook 13 usa su propia copia del modelo en data/processed/cache_final/test/.
 - src/descarga_kiva.py: descarga (ver Datos).
 - src/procesamiento.py: cargar_crudo → aplanar → construir_target → asignar_particion → data/processed/prestamos.parquet (123 columnas, sin texto), textos.parquet (id, description, use, whySpecial) y resumen.json (conteos). ~6 min, carga por bloque (la máquina tiene ~2,5 GB de RAM libre).
   - prestamos.parquet incluye columnas solo para la target, nunca en X: status, raisedDate, expiredDate, fecha_descarga, dias_hasta_financiarse, caso_target.
@@ -188,4 +192,5 @@
   - Errores (AUC): directos 0,725, socios sin historia 0,790, Norteamérica 0,808, Europa del Este 0,828.
 
 ## Próximos pasos
-1. Presentación (presentacion/).
+1. Release de datos en GitHub (features.parquet y referencia_features.json) y su link en el README.
+2. Presentación (presentacion/).

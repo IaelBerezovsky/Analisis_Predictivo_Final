@@ -1,6 +1,4 @@
 {
- "modelo": "LightGBM",
- "conjunto": "reducido",
  "columnas": {
   "log_monto": "numerica",
   "socio_pct_riesgo_90d_suav": "numerica",
@@ -81,10 +79,60 @@
   "theme_water_and_sanitation": "booleana",
   "theme_youth": "booleana"
  },
+ "categorias": {
+  "gender": [
+   "female",
+   "male",
+   "nonbinary",
+   "unspecified"
+  ],
+  "repaymentInterval": [
+   "at_end",
+   "irregularly",
+   "monthly"
+  ],
+  "idioma": [
+   "EN",
+   "ES",
+   "FR",
+   "PT",
+   "RU"
+  ],
+  "perdida_cambio": [
+   "lender",
+   "none",
+   "shared"
+  ],
+  "sector": [
+   "Agriculture",
+   "Arts",
+   "Clean Energy",
+   "Clothing",
+   "Construction",
+   "Education",
+   "Entertainment",
+   "Food",
+   "Health",
+   "Housing",
+   "Manufacturing",
+   "Personal Use",
+   "Retail",
+   "Reuse & Recycle",
+   "Sanitation & Hygiene",
+   "Services",
+   "Transportation",
+   "Water",
+   "Wholesale"
+  ],
+  "tipo": [
+   "LoanDirect",
+   "LoanPartner"
+  ]
+ },
  "parametros": {
   "n_estimators": 1922,
   "subsample_freq": 1,
-  "n_jobs": -1,
+  "n_jobs": 8,
   "random_state": 0,
   "verbose": -1,
   "learning_rate": 0.011016737318459877,
@@ -95,87 +143,17 @@
   "reg_lambda": 0.022526486992741897,
   "reg_alpha": 0.010742057447025468,
   "cat_smooth": 15.559184457715876,
-  "min_data_per_group": 9
+  "min_data_per_group": 9,
+  "force_row_wise": true
  },
- "arboles_usados": 1922,
- "criterio_arboles": "mediana de los árboles elegidos en los 6 folds de la CV, sin parada temprana",
- "arboles_por_fold": [
-  1925,
-  1997,
-  1998,
-  1918,
-  1248,
-  1351
- ],
+ "arboles": 1922,
  "entrenamiento": {
   "desde": "2023-03-01 00:00:03+00:00",
   "hasta": "2025-05-26 23:50:26+00:00",
   "prestamos": 437322
  },
- "margen_dias": 35,
- "tags_y_themes": [
-  "tag_animals",
-  "tag_bipoc_owned_business",
-  "tag_biz_durable_asset",
-  "tag_eco_friendly",
-  "tag_elderly",
-  "tag_fabrics",
-  "tag_female_education",
-  "tag_first_loan",
-  "tag_health_and_sanitation",
-  "tag_job_creator",
-  "tag_latinx_hispanic_owned_business",
-  "tag_parent",
-  "tag_refugee",
-  "tag_repair_renew_replace",
-  "tag_repeat_borrower",
-  "tag_schooling",
-  "tag_single",
-  "tag_single_parent",
-  "tag_supporting_family",
-  "tag_sustainable_ag",
-  "tag_tangibleproducts",
-  "tag_technology",
-  "tag_trees",
-  "tag_unique",
-  "tag_us_black_owned_business",
-  "tag_us_immigrant",
-  "tag_vegan",
-  "tag_widowed",
-  "tag_woman_owned_business",
-  "theme_arab_youth",
-  "theme_clean_energy",
-  "theme_conflict_zones",
-  "theme_crop_insurance",
-  "theme_disaster_recovery",
-  "theme_earth_day_campaign",
-  "theme_fair_trade",
-  "theme_green",
-  "theme_growing_businesses",
-  "theme_health",
-  "theme_higher_education",
-  "theme_innovative_loans",
-  "theme_international_covid_19_support",
-  "theme_islamic_finance",
-  "theme_job_creation",
-  "theme_mobile_technology",
-  "theme_refugees_displaced",
-  "theme_rural_exclusion",
-  "theme_sme",
-  "theme_social_enterprise",
-  "theme_solar",
-  "theme_start_up",
-  "theme_underfunded_areas",
-  "theme_vulnerable_groups",
-  "theme_water_and_sanitation",
-  "theme_youth"
- ],
- "recalibracion": {
-  "metodo": "Platt",
-  "parametros": {
-   "pendiente": 0.9406106649168539,
-   "constante": -0.4546456030869533
-  },
-  "ajustada_con": "289739 predicciones out-of-fold"
+ "platt": {
+  "pendiente": 0.9406106649168539,
+  "constante": -0.4546456030869533
  }
 }

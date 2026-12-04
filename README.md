@@ -1,5 +1,18 @@
 # Préstamos "en riesgo" en Kiva
 
+## Reproducir el modelo final
+
+Con el [entorno](#entorno) instalado y los archivos `features.parquet` y `referencia_features.json` en `data/processed/`:
+
+```bash
+python train.py     # entrena y guarda el modelo en models/ (~1,5 min)
+python predict.py   # predice el test y guarda predicciones/predicciones_test.csv (~30 s)
+```
+
+`train.py` replica exactamente el modelo final. `predict.py` también acepta otro archivo con las mismas columnas: `python predict.py archivo.parquet`.
+
+## El proyecto
+
 Trabajo final de Análisis Predictivo.
 
 [Kiva](https://www.kiva.org) es una plataforma de micropréstamos: cada préstamo se publica y queda abierto unos 35 días para que los prestamistas lo financien. El objetivo es predecir, **al momento de publicar un préstamo**, si va a quedar "en riesgo":
@@ -12,6 +25,8 @@ Solo se usan variables conocidas al publicar (monto, plazo, sector, país, histo
 ## Estructura
 
 ```
+train.py              entrena y guarda el modelo final
+predict.py            aplica el modelo final a los datos de test
 src/
   descarga_kiva.py    descarga desde la API GraphQL de Kiva
   procesamiento.py    limpieza, target y partición
@@ -19,6 +34,7 @@ src/
   modelado.py         folds temporales, evaluación, métricas y comparación de modelos
   socios.py           perfil de los socios y grupos (K-means)
   texto.py            submodelo de texto (TF-IDF + logística)
+  preparacion.py      formato de entrada del modelo final (train.py y predict.py)
   calibracion.py      recalibración de probabilidades
   series.py           series semanales y pronóstico ARIMAX
 notebooks/            EDA y modelos (ejecutados, con salidas)
