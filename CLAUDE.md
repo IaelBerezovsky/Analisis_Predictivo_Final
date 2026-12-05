@@ -74,6 +74,7 @@
 - notebooks/13_modelo_final.ipynb: recalibración, importancia por grupos, modelo final, test, simulación de negocio, equidad y errores. Caché en data/processed/cache_final/ (grupo_*.pkl, CV, ~50 min; test/, predicciones del test: no borrar, el test se evaluó una sola vez). KIVA_ENSAYO=1 corre todo con un test simulado dentro de train (oct-2024 a jun-2025).
 - notebooks/12_texto.ipynb: puntaje de texto encadenado, AUC del submodelo solo, palabras con más peso y concentración por socio, LightGBM optimizado + texto_puntaje. Caché en data/processed/cache_etapa4/ (texto_puntaje.parquet, texto_modelos.pkl, E4_LGBM_texto.pkl; ~10 min sin caché).
 - notebooks/: EDA y modelos. data/raw, data/processed (fuera de git). models/ (los .pkl fuera de git). presentacion/.
+- presentacion/figuras.py: figuras de la presentación (PNG 300 dpi, tamaño exacto por diapositiva, Montserrat de presentacion/fonts/, paleta verde Kiva) → presentacion/figuras/slideNN_*.png e indice.png. Sin entrenar: lee prestamos/features.parquet, predicciones/, registro_modelos.csv, cachés (cache_etapa1, cache_final, cache_final/test) y tablas HTML de los notebooks 12 y 13; reconstruye el test como el notebook 13 y frena si la AUC no da 0,9282. `python presentacion/figuras.py [prefijos]` (sin argumentos: todas + índice, ~2 min). Sin hacer por falta de caché: 20 (ARIMAX semanal), A4 (calibradores por fold), A6 (PCA/K-means), A9 (fANOVA, solo imagen en el notebook 08). A7 enmascara el nombre de una prestataria.
 - registro_modelos.csv: una fila por experimento de CV (nombre, conjunto, AUC por fold, media y desvío, recall top 10% y 20%, fecha, notas). Las métricas de test se agregan al final.
 
 ## Convenciones
@@ -193,4 +194,4 @@
 
 ## Próximos pasos
 1. Crear el Release de datos en GitHub desde la web (zips ya armados en Downloads/kiva_release), subir a Drive el de Downloads/kiva_release/solo_drive y reemplazar [LINK_RELEASE] y [LINK_DRIVE] en el README.
-2. Presentación (presentacion/).
+2. Presentación (presentacion/): figuras hechas (figuras.py); faltan 20, A4, A6, A9 (requieren recalcular; decidir).
