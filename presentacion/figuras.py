@@ -534,48 +534,78 @@ def f11():
         "riesgo_rezagado_21a28d": semanal(d["fundraisingDate"], d["riesgo_rezagado_21a28d"]) * 100,
         "financiado_cohorte_2a3d": semanal(d["fundraisingDate"], d["financiado_cohorte_2a3d"]) * 100,
         "n": semanal(d["fundraisingDate"], d["en_riesgo"], "size"),
-    })
+    }).sort_index()
     sem = sem[sem["n"] >= 1000]  # semanas completas
-    atip = (sem.index >= ATIPICO[0]) & (sem.index < ATIPICO[1])
-    fig, axs = figura((6.0, 4.1), ncols=2, sharey=True)
-    titulos = {"riesgo_rezagado_21a28d": "% en riesgo de los publicados\nhace 21-28 días",
-               "financiado_cohorte_2a3d": "% financiado de los publicados\nhace 2-3 días"}
-    for ax, (col, xl) in zip(axs, titulos.items()):
-        ax.scatter(sem.loc[~atip, col], sem.loc[~atip, "riesgo"], s=18, color=GRIS, alpha=0.6, lw=0, label="resto")
-        ax.scatter(sem.loc[atip, col], sem.loc[atip, "riesgo"], s=24, color=VERDE, lw=0, label="feb-jun 2025")
-        r = sem[col].corr(sem["riesgo"])
-        ax.text(0.04 if r > 0 else 0.96, 0.97, f"correlación {num(r, 2, signo=True)}", transform=ax.transAxes,
-                ha="left" if r > 0 else "right", va="top", fontsize=10.5, fontweight="bold", color=TINTA)
-        ax.set_xlabel(xl)
-        eje_pct(ax, "x")
-        ax.grid(axis="x", visible=False)
-    axs[0].set_ylabel("% en riesgo de la semana")
-    eje_pct(axs[0])
-    fig.legend(*axs[0].get_legend_handles_labels(), loc="outside upper center", ncols=2, title="cada punto es una semana",
-               title_fontsize=10, handletextpad=0.2)
+    verificar("correlación semanal sin suavizar con el % en riesgo (rezagado 21-28 d, cohorte 2-3 d)",
+              [round(sem[c].corr(sem["riesgo"]), 2) for c in ["riesgo_rezagado_21a28d", "financiado_cohorte_2a3d"]],
+              [0.71, -0.59], 1e-9)
+    suave = sem.rolling(4, center=True, min_periods=3).mean()
+    fig, ax = figura((6.0, 4.1))
+    sombrear(ax, *ATIPICO, "feb-jun 2025")
+    series = [("riesgo", "% en riesgo de la semana (lo que queremos anticipar)", TINTA, "-", 2.6),
+              ("riesgo_rezagado_21a28d", "% en riesgo de los publicados hace 21-28 días", VERDE, "-", 2),
+              ("financiado_cohorte_2a3d", "% financiado de los publicados hace 2-3 días", "#8FCFA9", ":", 2)]
+    for col, etiqueta, color, ls, lw in series:
+        ax.plot(suave.index, suave[col], color=color, ls=ls, lw=lw, label=etiqueta)
+    ax.set_ylim(0, 66)
+    ax.set_yticks(range(0, 61, 10))
+    eje_pct(ax)
+    ax.xaxis.set_major_locator(matplotlib.dates.MonthLocator(bymonth=[1, 7]))
+    ax.xaxis.set_major_formatter(ticker.FuncFormatter(
+        lambda v, _: {1: "ene", 7: "jul"}[matplotlib.dates.num2date(v).month] + f" {matplotlib.dates.num2date(v).year}"))
+    fig.legend(loc="outside upper left", ncols=1, fontsize=10, title="promedio móvil de 4 semanas", title_fontsize=10,
+               alignment="left")
     guardar(fig, "slide11_estado_plataforma")
 
 
 def f12():
+    from sklearn.metrics import roc_curve
     oof = pd.read_parquet(PREDICCIONES / "E3_LGBM_optimizado.parquet", engine="fastparquet")
     ks = np.linspace(0, 1, 101)
     curvas = np.array([curva_recall(g["en_riesgo"], g["puntaje"], ks)[0] for _, g in oof.groupby("fold")])
     rec = 100 * curvas.mean(axis=0)
-    fig, ax = figura((6.0, 4.1))
-    ax.plot([0, 100], [0, 100], color=GRIS, lw=1.2, ls="--")
+    # ROC promediada por fold (aciertos en una grilla común de falsas alarmas), como la curva de recall:
+    # su área es la AUC media de la CV
+    fpr_grilla = np.linspace(0, 1, 2001)
+    tprs, aucs = [], []
+    for _, g in oof.groupby("fold"):
+        fpr, tpr, _ = roc_curve(g["en_riesgo"], g["puntaje"])
+        t = np.interp(fpr_grilla, fpr, tpr)
+        t[0] = 0
+        tprs.append(t)
+        aucs.append(roc_auc_score(g["en_riesgo"], g["puntaje"]))
+    tpr_media = np.mean(tprs, axis=0)
+    area = np.trapezoid(tpr_media, fpr_grilla)
+    verificar("AUC media de la CV del LightGBM optimizado (registro, E3_LGBM_optimizado)",
+              [round(np.mean(aucs), 4), round(area, 3)], [round(registro().loc["E3_LGBM_optimizado", "auc_media"], 4),
+                                                         round(np.mean(aucs), 3)], 1e-9)
+    fig, (ax0, ax) = figura((11.0, 4.1), ncols=2)
+    x, y = 100 * fpr_grilla, 100 * tpr_media
+    ax0.fill_between(x, 0, y, color=VERDE_MUY_CLARO, lw=0, zorder=0)
+    ax0.plot([0, 100], [0, 100], color=GRIS, lw=1.2, ls=":")
+    ax0.text(78, 68, "azar", color=GRIS, fontsize=10)
+    ax0.plot(x, y, color=VERDE, lw=2.4)
+    ax0.text(55, 30, f"AUC = área = {num(area, 3)}", fontsize=11, fontweight="bold", color=VERDE, ha="center")
+    ax0.set_title("Curva ROC", loc="left", fontsize=10.5, fontweight="bold", color=TINTA)
+    ax0.set_xlabel("falsas alarmas (% de los no en riesgo marcados)")
+    ax0.set_ylabel("aciertos (% de los en riesgo detectados)")
+    ax.plot([0, 100], [0, 100], color=GRIS, lw=1.2, ls=":")
     ax.text(82, 74, "azar", color=GRIS, fontsize=10)
     ax.plot(100 * ks, rec, color=VERDE, lw=2.4)
     r20 = rec[20]
     ax.plot([20, 20], [0, r20], color=TINTA, lw=1, ls=":")
     ax.scatter([20], [r20], s=60, color=VERDE, zorder=5, edgecolor=BLANCO, lw=1.5)
-    ax.annotate(f"ayudando al 20%\nse llega al {pct(r20)}\nde los en riesgo", xy=(20, r20), xytext=(55, 36), va="top",
+    ax.annotate(f"ayudando al 20%\nse llega al {pct(r20)}\nde los en riesgo", xy=(20, r20), xytext=(52, 36), va="top",
                 fontsize=10.5, fontweight="bold", color=VERDE, arrowprops=dict(arrowstyle="-", color=VERDE, lw=1))
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 102)
+    ax.set_title("Traducido a Kiva: recall en el top k%", loc="left", fontsize=10.5, fontweight="bold", color=TINTA)
     ax.set_xlabel("% de préstamos ayudados (mayor puntaje primero)")
     ax.set_ylabel("% de los en riesgo alcanzados")
-    eje_pct(ax)
-    eje_pct(ax, "x")
+    for a in (ax0, ax):
+        a.set_xlim(0, 100)
+        a.set_ylim(0, 102)
+        eje_pct(a)
+        eje_pct(a, "x")
+    fig.suptitle("validación cruzada (6 folds, 2024-T1 a 2025-T2)", x=0.01, ha="left", fontsize=10, color=GRIS)
     guardar(fig, "slide12_curva_recall_cv")
 
 
@@ -683,13 +713,13 @@ def f20():
     real = sem.loc["2024-01-01":, "pct"]
     fig, ax = figura((6.0, 4.1))
     sombrear(ax, *ATIPICO, "feb-jun 2025")
-    ax.plot(real.index, real, color=TINTA, lw=2.2, label="% real")
-    estilos = {1: (VERDE, "-", "pronóstico de una semana ya publicada (h = 1)"),
-               4: (GRIS, "--", "pronóstico de la semana que empieza (h = 4)")}
+    ax.plot(real.index, real, color=TINTA, lw=2.2, label="% en riesgo real")
+    estilos = {1: (VERDE, "-", "ARIMAX con calendario: pronóstico para la última semana publicada"),
+               4: (GRIS, "--", "ARIMAX con calendario: pronóstico para la semana que empieza")}
     for h, (color, ls, etiqueta) in estilos.items():
         g = pron[pron["h"] == h].set_index("semana")
         mae = (g["pct_pred"] - g["pct_real"]).abs().mean()
-        ax.plot(g.index, g["pct_pred"], color=color, ls=ls, lw=1.9, label=f"{etiqueta}: error medio {num(mae, 1)} pp")
+        ax.plot(g.index, g["pct_pred"], color=color, ls=ls, lw=1.9, label=f"{etiqueta}\nerror medio {num(mae, 1)} pp")
     ax.set_ylim(0, 62)
     ax.set_ylabel("% en riesgo por semana")
     eje_pct(ax)
