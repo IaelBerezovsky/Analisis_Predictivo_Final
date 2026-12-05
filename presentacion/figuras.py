@@ -1,7 +1,10 @@
 """Figuras de la presentación (PNG a 300 dpi, fondo blanco, tamaño exacto en pulgadas).
 
-No entrena ni recalcula modelos: usa los datos procesados, las predicciones out-of-fold guardadas,
-registro_modelos.csv, las cachés de los notebooks y las tablas ya impresas en los notebooks.
+No entrena modelos de clasificación: usa los datos procesados, las predicciones out-of-fold guardadas,
+registro_modelos.csv, las cachés de los notebooks y las tablas ya impresas en los notebooks. Lo que los
+notebooks no guardaron (pronósticos ARIMAX de la CV, recalibraciones por fold, PCA y K-means de los socios,
+fANOVA) se recalcula una sola vez con el código del notebook, se verifica contra sus números y queda en
+data/processed/cache_figuras/.
 Los gráficos de EDA usan solo train; los de test, las predicciones del notebook 13
 (data/processed/cache_final/test/).
 
@@ -194,6 +197,185 @@ def test():
     if abs(auc - 0.9282) > 5e-5 or te["p_reent"].isna().any():
         raise RuntimeError(f"La reconstrucción del test no coincide con el notebook 13 (AUC {auc:.4f})")
     return te
+
+
+# ---------------------------------------------------------------------------- resultados recalculados (caché en disco)
+# Cuatro figuras (20, A4, A6, A9) usan resultados que los notebooks no guardaron. Se recalculan una vez con el
+# mismo código y semillas del notebook, se verifican contra los números impresos en él y se guardan en
+# data/processed/cache_figuras/ (fuera de git). Borrar un archivo de ahí obliga a recalcularlo.
+
+CACHE_FIGURAS = PROCESADO / "cache_figuras"
+
+
+def en_disco(nombre):
+    """Guarda en CACHE_FIGURAS/nombre.pkl lo que devuelve la función y lo reutiliza en las corridas siguientes."""
+    def deco(f):
+        def g():
+            if nombre in _CACHE:
+                return _CACHE[nombre]
+            ruta = CACHE_FIGURAS / f"{nombre}.pkl"
+            if ruta.exists():
+                r = pickle.loads(ruta.read_bytes())
+            else:
+                print(f"  recalculando {nombre} (se guarda en {ruta.relative_to(RAIZ)})")
+                r = f()
+                CACHE_FIGURAS.mkdir(parents=True, exist_ok=True)
+                ruta.write_bytes(pickle.dumps(r))
+            _CACHE[nombre] = r
+            return r
+        return g
+    return deco
+
+
+def verificar(nombre, obtenido, esperado, tol):
+    obtenido, esperado = np.asarray(obtenido, float), np.asarray(esperado, float)
+    dif = np.abs(obtenido - esperado).max()
+    if dif > tol:
+        raise RuntimeError(f"{nombre}: no coincide con el notebook (obtenido {obtenido.round(4)}, esperado {esperado})")
+    print(f"  verificado {nombre}: diferencia máxima {dif:.4f} (tolerancia {tol})")
+
+
+@en_disco("arimax_cv")
+def arimax_cv():
+    """Pronósticos semanales del ARIMAX con calendario con origen móvil (notebook 09, celdas 1, 3, 13 y 14)."""
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+    from statsmodels.tsa.stattools import adfuller
+    v = pd.read_parquet(PROCESADO / "features.parquet", engine="fastparquet",
+                        columns=["id", "fundraisingDate", "particion", "en_calentamiento", "en_riesgo"])
+    d = M.sin_calentamiento(v[v["particion"] == "train"]).copy()
+    f = d["fundraisingDate"].dt.tz_convert(None)
+    d["semana"] = f.dt.normalize() - pd.to_timedelta(f.dt.dayofweek, unit="D")
+    sem = d.groupby("semana").agg(publicados=("id", "size"), en_riesgo=("en_riesgo", "sum"))
+    sem = sem.loc["2023-03-06":"2025-06-23"].asfreq("W-MON")
+    sem["pct"] = 100 * sem["en_riesgo"] / sem["publicados"]
+    dias = pd.date_range(sem.index.min(), sem.index.max() + pd.Timedelta(days=6))
+    ang = 2 * np.pi * (dias.day - 1) / dias.days_in_month
+    c = pd.DataFrame({"cal_cos": np.cos(ang), "cal_sin": np.sin(ang)}, index=dias)
+    X = c.groupby(c.index - pd.to_timedelta(c.index.dayofweek, unit="D")).mean().loc[sem.index]
+
+    def ajustar(yy, xx, orden):
+        return SARIMAX(yy, exog=xx, order=orden, trend="c" if orden[1] == 0 else "n").fit(disp=False)
+
+    def elegir_orden(yy, xx):
+        dd = 0 if adfuller(yy, autolag="AIC")[1] < 0.05 else 1
+        mejor = (np.inf, None)
+        for p_ in range(3):
+            for q in range(3):
+                try:
+                    aic = ajustar(yy, xx, (p_, dd, q)).aic
+                except Exception:
+                    continue
+                if aic < mejor[0]:
+                    mejor = (aic, (p_, dd, q))
+        return mejor[1]
+
+    H, filas, orden = 6, [], None
+    origenes = pd.date_range("2024-01-22", "2025-06-09", freq="W-MON")
+    for T in origenes:
+        pos = sem.index.get_loc(T - pd.Timedelta(weeks=4))  # última semana conocida en T
+        yy, xx = sem["pct"].iloc[: pos + 1], X.iloc[: pos + 1]
+        if T == origenes[0] or T.quarter != (T - pd.Timedelta(weeks=1)).quarter:
+            orden = elegir_orden(yy, xx)
+        pred = np.clip(np.asarray(ajustar(yy, xx, orden).forecast(H, exog=X.iloc[pos + 1: pos + 1 + H])), 0, 100)
+        for h in range(H):
+            filas.append({"origen": T, "h": h + 1, "semana": sem.index[pos + 1 + h], "pct_pred": pred[h],
+                          "pct_real": sem["pct"].iloc[pos + 1 + h]})
+    pron = pd.DataFrame(filas)
+    mae = (pron["pct_pred"] - pron["pct_real"]).abs().groupby(pron["h"]).mean()
+    verificar("MAE del ARIMAX calendario por horizonte (notebook 09)", mae.round(2),
+              [3.98, 4.70, 5.28, 5.71, 5.95, 6.56], 0.006)
+    return {"pron": pron, "sem": sem}
+
+
+@en_disco("fanova")
+def fanova():
+    """Importancia fANOVA de los hiperparámetros del estudio final de Optuna (notebook 08, celda 6). Solo lee el estudio."""
+    import optuna
+    from optuna.importance import FanovaImportanceEvaluator, get_param_importances
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    estudio = optuna.load_study(study_name="lgbm_reducido",
+                                storage=f"sqlite:///{(RAIZ / 'models' / 'optuna_lgbm.db').as_posix()}")
+    imp = pd.Series(get_param_importances(estudio, evaluator=FanovaImportanceEvaluator(seed=0)))
+    verificar("fANOVA colsample_bytree / min_data_per_group / learning_rate (notebook 08, %)",
+              (100 * imp[["colsample_bytree", "min_data_per_group", "learning_rate"]]).round(), [47, 35, 9], 0)
+    return imp
+
+
+METODOS_CAL = ["sin recalibrar", "Platt", "isotónica", "dinámica por nivel", "dinámica por error"]
+
+
+@en_disco("recalibracion_cv")
+def recalibracion_cv():
+    """Probabilidades OOF recalibradas con cada método, ajuste temporal por fold (notebook 13, celda 3)."""
+    import series as SE
+    from sklearn.metrics import log_loss
+    fechas = pd.read_parquet(PROCESADO / "features.parquet", engine="fastparquet",
+                             columns=["id", "fundraisingDate", "particion", "en_calentamiento", "en_riesgo"])
+    fechas = M.sin_calentamiento(fechas[fechas["particion"] == "train"])
+    oof = pd.read_parquet(PREDICCIONES / "E3_LGBM_optimizado.parquet", engine="fastparquet").merge(
+        fechas[["id", "fundraisingDate"]], on="id", validate="one_to_one")
+    oof = oof[oof["fundraisingDate"] < INICIO_TEST].sort_values("fundraisingDate").reset_index(drop=True)
+    oof["semana"] = C.semana_de(oof["fundraisingDate"]).to_numpy()
+    pct_cv = SE.serie_semanal(fechas["fundraisingDate"], fechas["en_riesgo"])["pct"] / 100
+    rec = pd.DataFrame(np.nan, index=oof.index, columns=METODOS_CAL)
+    rec["sin recalibrar"] = oof["puntaje"]
+    rec["dinámica por nivel"] = C.desplazar_nivel(oof["puntaje"], oof["semana"], pct_cv)[0]
+    rec["dinámica por error"] = C.desplazar_error(oof["puntaje"], oof["semana"], pct_cv, oof["puntaje"], oof["semana"])[0]
+    folds = sorted(oof["fold"].unique())
+    margen = pd.Timedelta(days=M.MARGEN_DIAS)
+    for fold in folds[1:]:
+        e = oof["fold"] == fold
+        inicio = pd.Period(fold.replace("-T", "Q"), "Q").start_time.tz_localize("UTC")
+        a = oof["fundraisingDate"] < inicio - margen
+        for nombre, clase in [("Platt", C.Platt), ("isotónica", C.Isotonica)]:
+            rec.loc[e, nombre] = clase().fit(oof.loc[a, "puntaje"], oof.loc[a, "en_riesgo"]).predict(oof.loc[e, "puntaje"])
+    ev = oof["fold"] != folds[0]
+    d = pd.concat([oof.loc[ev, ["fold", "en_riesgo"]], rec.loc[ev]], axis=1).reset_index(drop=True)
+    perdida = pd.DataFrame({m: {f: log_loss(g["en_riesgo"], g[m]) for f, g in d.groupby("fold")} for m in METODOS_CAL})
+    esperado = [[0.2747, 0.2761, 0.2821, 0.2926, 0.2818], [0.3008, 0.3004, 0.3043, 0.3090, 0.3075],
+                [0.2742, 0.2752, 0.2752, 0.2909, 0.2772], [0.3119, 0.3000, 0.2980, 0.2672, 0.2431],
+                [0.2544, 0.2430, 0.2425, 0.2911, 0.3090]]
+    verificar("log loss por fold y método de recalibración (notebook 13)", perdida.round(4), esperado, 1e-9)
+    return {"datos": d, "perdida": perdida}
+
+
+@en_disco("socios_pca_kmeans")
+def socios_pca_kmeans():
+    """Perfil de los socios, PCA y K-means con k de 3 a 10 (notebook 11, celdas 1, 3, 5, 8 y 9)."""
+    import socios as S
+    from sklearn.cluster import KMeans
+    from sklearn.decomposition import PCA
+    from sklearn.metrics import silhouette_score
+    from sklearn.preprocessing import StandardScaler
+    base = F.cargar_base()
+    base = base[base["particion"] == "train"].reset_index(drop=True)
+    base["socio"] = S.clave_socio(base)
+    modelado_ = ~F.en_calentamiento(base["fundraisingDate"])
+    perfil = S.perfil_por_socio(base)
+    perfil = perfil.join(base[modelado_].groupby("socio")["en_riesgo"].agg(["mean", "size"]).rename(
+        columns={"mean": "pct_riesgo", "size": "n_modelado"}))
+    ajuste = perfil[perfil["n_prestamos"] >= S.MIN_PRESTAMOS].copy()
+    X = S.matriz(ajuste, StandardScaler().fit(ajuste[S.columnas_perfil()]))
+    pca = PCA(random_state=S.SEMILLA).fit(X)
+    Z = pca.transform(X)
+    silueta = {}
+    for k in range(3, 11):
+        km = KMeans(n_clusters=k, n_init=20, random_state=S.SEMILLA).fit(X)
+        silueta[k] = silhouette_score(X, km.labels_)
+    silueta = pd.Series(silueta)
+    k = int(silueta.idxmax())
+    km = KMeans(n_clusters=k, n_init=20, random_state=S.SEMILLA).fit(X)
+    ajuste["grupo"] = km.labels_
+    b = base[modelado_ & base["socio"].isin(ajuste.index)]
+    riesgo = 100 * b.groupby(b["socio"].map(ajuste["grupo"]))["en_riesgo"].mean()
+    verificar("% de varianza de CP1 a CP4 (notebook 11)", (100 * pca.explained_variance_ratio_[:4]).round(1),
+              [24.7, 21.1, 13.9, 11.9], 1e-9)
+    verificar("silueta para k de 3 a 10 (notebook 11)", silueta.round(3),
+              [0.230, 0.251, 0.214, 0.206, 0.208, 0.200, 0.197, 0.207], 1e-9)
+    verificar("socios y % en riesgo de los grupos 0 a 3 (notebook 11)",
+              np.r_[np.bincount(km.labels_), riesgo.sort_index().round(1)], [33, 25, 12, 68, 38.7, 45.9, 59.1, 24.1], 1e-9)
+    return {"Z": Z[:, :2], "var": 100 * pca.explained_variance_ratio_[:2], "grupo": ajuste["grupo"].to_numpy(),
+            "n_prestamos": ajuste["n_prestamos"].to_numpy(), "silueta": silueta, "riesgo_grupo": riesgo}
 
 
 def tabla_de_notebook(nb, celda, salida=0):
@@ -495,6 +677,30 @@ def f17():
     guardar(fig, "slide17_etapa2_auc_por_fold")
 
 
+def f20():
+    r = arimax_cv()
+    pron, sem = r["pron"], r["sem"]
+    real = sem.loc["2024-01-01":, "pct"]
+    fig, ax = figura((6.0, 4.1))
+    sombrear(ax, *ATIPICO, "feb-jun 2025")
+    ax.plot(real.index, real, color=TINTA, lw=2.2, label="% real")
+    estilos = {1: (VERDE, "-", "pronóstico de una semana ya publicada (h = 1)"),
+               4: (GRIS, "--", "pronóstico de la semana que empieza (h = 4)")}
+    for h, (color, ls, etiqueta) in estilos.items():
+        g = pron[pron["h"] == h].set_index("semana")
+        mae = (g["pct_pred"] - g["pct_real"]).abs().mean()
+        ax.plot(g.index, g["pct_pred"], color=color, ls=ls, lw=1.9, label=f"{etiqueta}: error medio {num(mae, 1)} pp")
+    ax.set_ylim(0, 62)
+    ax.set_ylabel("% en riesgo por semana")
+    eje_pct(ax)
+    ax.xaxis.set_major_locator(matplotlib.dates.MonthLocator(bymonth=[1, 4, 7, 10]))
+    ax.xaxis.set_major_formatter(ticker.FuncFormatter(
+        lambda v, _: {1: "ene", 4: "abr", 7: "jul", 10: "oct"}[matplotlib.dates.num2date(v).month]
+        + (f"\n{matplotlib.dates.num2date(v).year}" if matplotlib.dates.num2date(v).month == 1 else "")))
+    fig.legend(loc="outside upper center", ncols=1, fontsize=10, handlelength=2.2)
+    guardar(fig, "slide20_arimax_semanal")
+
+
 NOMBRES_GRUPOS = {"monto": "monto", "condiciones_del_préstamo": "condiciones del préstamo", "sector": "sector",
                   "falta_geo": "falta de ubicación", "tags": "tags", "themes": "themes", "prestatario": "prestatario",
                   "socio": "historial del socio", "estado_de_la_plataforma": "estado de la plataforma", "idioma": "idioma",
@@ -595,25 +801,25 @@ def f23():
 def f24():
     t = tabla_de_notebook("13_modelo_final.ipynb", 21, 0).astype(float)  # "test, total" (68 semanas)
     estr = {"fijo 20%": "20% fijo", "ARIMAX": "ARIMAX", "ARIMAX +10%": "ARIMAX\n+10%",
-            "suma de probabilidades": "suma de\nprobabilidades"}
-    oraculo = t.loc["oráculo (% real)", "recall %"]
+            "suma de probabilidades": "suma de\nprob.", "oráculo (% real)": "cantidad\nexacta"}
     fig, ax = figura((5.05, 4.1))
     x = np.arange(len(estr))
-    rec = t.loc[list(estr), "recall %"].to_numpy()
-    ax.bar(x, rec, width=0.8, color=[VERDE if e == "ARIMAX" else GRIS_CLARO for e in estr])
-    for xi, v, e in zip(x, rec, estr):  # valores dentro de la barra, para no chocar con la línea del oráculo
-        ax.text(xi, v - 3, pct(v), ha="center", va="top", fontsize=11.5, fontweight="bold",
-                color=BLANCO if e == "ARIMAX" else TINTA)
-    for xi, e in zip(x, estr):
-        ax.text(xi, 4, f"{num(t.loc[e, 'ayudados por semana'])}\npor sem.", ha="center", va="bottom", fontsize=10,
-                color=BLANCO if e == "ARIMAX" else TINTA)
-    ax.axhline(oraculo, color=TINTA, lw=1.4, ls="--")
-    ax.text(-0.42, oraculo + 1.5, f"oráculo: {pct(oraculo)}", fontsize=10.5, fontweight="bold", color=TINTA, va="bottom")
-    ax.set_xticks(x, list(estr.values()))
+    w = 0.38
+    for dx, col, color, etiqueta in [(-w / 2, "recall %", VERDE, "recall: % de los en riesgo alcanzados"),
+                                     (w / 2, "precisión %", GRIS_CLARO, "precisión: % de los ayudados en riesgo")]:
+        v = t.loc[list(estr), col].to_numpy()
+        ax.bar(x + dx, v, width=w, color=color, label=etiqueta)
+        for xi, vi in zip(x, v):
+            ax.text(xi + dx, vi - 2, pct(vi), ha="center", va="top", fontsize=10, fontweight="bold",
+                    color=BLANCO if color == VERDE else TINTA, rotation=90)
+    # La "cantidad exacta" ayuda tantos como los que realmente están en riesgo esa semana (no es un techo del recall)
+    ax.axvline(x[-1] - 0.5, color=GRIS, lw=1, ls=":")
+    ax.set_xticks(x, [f"{n}\n{num(t.loc[e, 'ayudados por semana'])}/sem." for e, n in estr.items()], fontsize=10)
     ax.set_ylim(0, 100)
-    ax.set_ylabel("recall en test (% de los en riesgo)")
+    ax.set_ylabel("% en test")
     eje_pct(ax)
     ax.grid(axis="x", visible=False)
+    fig.legend(loc="outside upper center", ncols=1, fontsize=10)
     guardar(fig, "slide24_estrategias_semanales")
 
 
@@ -772,6 +978,33 @@ def fA3():
     guardar(fig, "slideA3_auc_etapa1")
 
 
+def fA4():
+    r = recalibracion_cv()
+    d, perdida = r["datos"], r["perdida"]
+    estilos = {"sin recalibrar": (TINTA, "-", "o"), "Platt": (VERDE, "-", "o"), "isotónica": (VERDE_CLARO, "-", "s"),
+               "dinámica por nivel": (GRIS, "--", "^"), "dinámica por error": (GRIS, ":", "v")}
+    fig, axs = figura(ANEXO, ncols=2, sharey=True)
+    for ax, (titulo, es_2025) in zip(axs, [("folds de 2024 (T2 a T4)", False), ("folds de 2025 (período atípico)", True)]):
+        g = d[d["fold"].str.startswith("2025") == es_2025]
+        for m in METODOS_CAL:
+            dd = pd.DataFrame({"y": g["en_riesgo"].to_numpy(float), "p": g[m].to_numpy()})
+            q = dd.groupby(pd.qcut(dd["p"].rank(method="first"), 10, labels=False)).mean() * 100
+            color, ls, mk = estilos[m]
+            ax.plot(q["p"], q["y"], color=color, ls=ls, marker=mk, ms=4.5, lw=1.8 if m == "Platt" else 1.4,
+                    zorder=4 if m == "Platt" else 3, label=f"{m}: {num(perdida[m].mean(), 3)}")
+        ax.plot([0, 100], [0, 100], color=GRIS_CLARO, lw=1.2, zorder=1, label="calibración perfecta")
+        ax.text(2, 97, titulo, ha="left", va="top", fontsize=10.5, fontweight="bold", color=TINTA)
+        ax.set_xlim(0, 100)
+        ax.set_ylim(0, 100)
+        ax.set_xlabel("probabilidad predicha (media del decil)")
+        eje_pct(ax)
+        eje_pct(ax, "x")
+    axs[0].set_ylabel("% real en riesgo")
+    fig.legend(*axs[0].get_legend_handles_labels(), loc="outside right center", fontsize=10,
+               title="log loss medio, 2024-T2 a 2025-T2", title_fontsize=10)
+    guardar(fig, "slideA4_calibracion_cv")
+
+
 def fA5():
     d = features_train()[["id", "fundraisingDate", "en_riesgo", "dia_del_mes", "semana_del_mes"]]
     soc = pd.read_parquet(PROCESADO / "prestamos.parquet", engine="fastparquet", columns=["id", "partnerId"])
@@ -805,6 +1038,41 @@ def fA5():
     ax.grid(axis="x", visible=False)
     ax.legend(loc="upper center", bbox_to_anchor=(0.45, 1))
     guardar(fig, "slideA5_semana_del_mes")
+
+
+# Nombres de los grupos del K-means (notebook 11 y CLAUDE.md), por número de grupo verificado en socios_pca_kmeans
+GRUPOS_SOCIOS = {3: ("individuales chicos", VERDE), 0: ("montos grandes, plazos largos", TINTA),
+                 1: ("grupales", VERDE_CLARO), 2: ("pago al final, agro", GRIS)}
+
+
+def fA6():
+    r = socios_pca_kmeans()
+    Z, grupo = r["Z"], r["grupo"]
+    tam = 12 + 160 * np.sqrt(r["n_prestamos"] / r["n_prestamos"].max())  # como en el notebook 11
+    fig, (ax, ax2) = figura(ANEXO, ncols=2, gridspec_kw={"width_ratios": [1.9, 1]})
+    for g, (nombre, color) in GRUPOS_SOCIOS.items():
+        m = grupo == g
+        ax.scatter(Z[m, 0], Z[m, 1], s=tam[m], color=color, edgecolor=BLANCO, lw=0.8, zorder=3, alpha=0.9,
+                   label=f"{nombre}: {m.sum()} socios, {pct(r['riesgo_grupo'][g])} en riesgo")
+    ax.axhline(0, color=GRIS_CLARO, lw=1, zorder=1)
+    ax.axvline(0, color=GRIS_CLARO, lw=1, zorder=1)
+    ax.grid(False)
+    ax.set_xlabel(f"CP1 ({pct(r['var'][0])}): grupal, mujer, plazo corto")
+    ax.set_ylabel(f"CP2 ({pct(r['var'][1])}): monto,\npago al final, plazo")
+    manijas = [plt.Line2D([], [], ls="", marker="o", ms=8, color=h.get_facecolor()[0], label=h.get_label())
+               for h in ax.collections]
+    ax.legend(handles=manijas, loc="upper left", bbox_to_anchor=(1.0, 1.0), fontsize=10, handletextpad=0.3,
+              title="grupo (tamaño = préstamos del socio)", title_fontsize=10, alignment="left")
+    s = r["silueta"]
+    k = int(s.idxmax())
+    ax2.plot(s.index, s.to_numpy(), color=GRIS, marker="o", ms=5, lw=1.6)
+    ax2.scatter([k], [s[k]], s=60, color=VERDE, zorder=5, edgecolor=BLANCO, lw=1.2)
+    ax2.text(k + 0.25, s[k] + 0.004, f"k = {k}: {num(s[k], 2)}", fontsize=10, fontweight="bold", color=VERDE, va="bottom")
+    ax2.set_xticks(s.index)
+    ax2.set_ylim(0.15, 0.28)
+    ax2.set_xlabel("cantidad de grupos (k)")
+    ax2.set_ylabel("silueta media")
+    guardar(fig, "slideA6_socios_pca_kmeans")
 
 
 def fA7():
@@ -875,6 +1143,38 @@ def fA8():
     ax.legend(loc="upper right", bbox_to_anchor=(1, 1.02), ncols=2, columnspacing=1)
     ax.set_xlim(0, 75)
     guardar(fig, "slideA8_equidad_test")
+
+
+HIPERPARAMETROS = {
+    "colsample_bytree": "colsample_bytree (% de columnas por árbol)",
+    "min_data_per_group": "min_data_per_group (préstamos por categoría)",
+    "learning_rate": "learning_rate (tamaño del paso)",
+    "cat_smooth": "cat_smooth (suavizado de categorías)",
+    "min_child_samples": "min_child_samples (préstamos por hoja)",
+    "subsample": "subsample (% de filas por árbol)",
+    "num_leaves": "num_leaves (hojas por árbol)",
+    "reg_lambda": "reg_lambda (regularización L2)",
+    "reg_alpha": "reg_alpha (regularización L1)",
+}
+
+
+def fA9():
+    imp = 100 * fanova().sort_values()
+    fig, ax = figura(ANEXO)
+    y = np.arange(len(imp))
+    destacados = set(imp.nlargest(2).index)
+    ax.barh(y, imp.to_numpy(), height=0.66, color=[VERDE if k in destacados else GRIS_CLARO for k in imp.index])
+    for yi, (k, v) in zip(y, imp.items()):
+        ax.text(v + 0.5, yi, pct(v, 0 if v >= 1 else 1), va="center", fontsize=10, fontweight="bold",
+                color=VERDE if k in destacados else TINTA)
+    ax.set_yticks(y, [HIPERPARAMETROS.get(k, k) for k in imp.index])
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", visible=True)
+    ax.set_xlim(0, 52)
+    eje_pct(ax, "x")
+    ax.set_xlabel("importancia (fANOVA): % de la variación de la AUC entre las 40 pruebas de Optuna")
+    guardar(fig, "slideA9_fanova_optuna")
 
 
 def fA10():
@@ -977,10 +1277,8 @@ def indice():
 
 
 FIGURAS = {"03": f03, "04": f04, "09": f09, "10a": f10a, "10b": f10b, "11": f11, "12": f12, "14": f14, "16": f16,
-           "17": f17, "21": f21, "22": f22, "23": f23, "24": f24, "25": f25,
-           "A1": fA1, "A2": fA2, "A3": fA3, "A5": fA5, "A7": fA7, "A8": fA8, "A10": fA10, "A11": fA11}
-# Sin resultados guardados (habría que recalcular modelos): 20 (pronósticos ARIMAX de la CV),
-# A4 (calibradores Platt e isotónica por fold), A6 (PCA y K-means de los socios), A9 (fANOVA de Optuna).
+           "17": f17, "20": f20, "21": f21, "22": f22, "23": f23, "24": f24, "25": f25,
+           "A1": fA1, "A2": fA2, "A3": fA3, "A4": fA4, "A5": fA5, "A6": fA6, "A7": fA7, "A8": fA8, "A9": fA9, "A10": fA10, "A11": fA11}
 
 
 def main(prefijos):
