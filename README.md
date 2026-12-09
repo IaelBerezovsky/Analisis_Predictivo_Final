@@ -64,7 +64,7 @@ pip install -r requirements.txt
 
 ## Datos
 
-Los datos no están en el repositorio. Los dos primeros archivos se descargan del Release público, [LINK_RELEASE]. El tercero se comparte por Google Drive solo para la corrección, [LINK_DRIVE].
+Los datos no están en el repositorio. Los dos primeros archivos se descargan del Release público, https://github.com/IaelBerezovsky/Analisis_Predictivo_Final/releases/tag/v1.0. El tercero se comparte por Google Drive solo para la corrección, https://drive.google.com/file/d/1xnMYU2O6q0Jcv8igei6GAR5Lv3Tb3CMM/view?usp=drive_link.
 
 | Archivo | Para qué sirve | Contenido |
 |---|---|---|
