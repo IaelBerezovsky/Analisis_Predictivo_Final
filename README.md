@@ -1,5 +1,7 @@
 # Préstamos "en riesgo" en Kiva
 
+Presentación: [presentacion/presentacion_final.pdf](presentacion/presentacion_final.pdf)
+
 ## Reproducir el modelo final
 
 Con el [entorno](#entorno) instalado y `kiva_datos_modelo.zip` descomprimido en la carpeta del proyecto (ver [Datos](#datos)):
@@ -44,7 +46,7 @@ data/raw/             datos descargados (no se suben)
 data/processed/       datos procesados y cachés de los notebooks (no se suben)
 models/               parámetros elegidos (.json); los .pkl y las bases de Optuna no se suben
 predicciones/         predicciones out-of-fold de cada experimento (no se suben)
-presentacion/         material de la presentación
+presentacion/         presentación final (PDF), figuras y el script que las genera
 registro_modelos.csv  resultados de cada experimento
 ```
 
